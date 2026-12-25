@@ -1,5 +1,5 @@
 // What the panel shows from a board and the person's choices. Pure, so filters and counts are testable.
-import { STATUSES, STATUS_RANK, type AskQuestion, type Board, type BotCard, type ChatCard, type ItemCard, type Pick, type Status } from './protocol'
+import { STATUSES, STATUS_RANK, type AskQuestion, type Board, type BotCard, type ChatCard, type ItemCard, type Pick, type Status, type WorkerCard } from './protocol'
 
 /** After the number of bots, while these are the last known ones. */
 export function oldNote({ old }: Board, now: number): string {
@@ -84,19 +84,65 @@ export function countStatuses(board: Board): Record<Status, number> {
   return counts
 }
 
+/** What is inside a chat, in the order it is drawn. */
+export type Inside = { item: ItemCard; worker?: undefined } | { worker: WorkerCard; item?: undefined }
 /** `quiet`: the chat shows only for its waiting items. */
-export type VisibleChat = ChatCard & { quiet: boolean }
+export type VisibleChat = ChatCard & { quiet: boolean; inside: Inside[] }
+export type VisibleBot = { bot: BotCard; chats: VisibleChat[] }
 
-function visibleChat(prefs: Prefs, chat: ChatCard): VisibleChat[] {
-  if (passes(prefs, chat.status)) return [{ ...chat, quiet: chat.status === 'waiting' }]
-  if (!prefs.filters.includes('waiting') || !chat.items.some(isWaiting)) return []
-  return [{ ...chat, quiet: true, items: chat.items.filter(isWaiting), workers: [], finished: 0 }]
+/** Stays the same when a worker gets a follow-up task. */
+export const workerKey = (w: WorkerCard) => `worker:${w.talk.session ?? w.id}`
+
+/** Where each card stands, by its key. */
+export type Places = Map<string, number>
+type Sortable = { status: Status; at: number | null; key: string; name?: string }
+
+/** By status, then the newest activity, then the name: never by chance. With `places`, cards that have one keep it. */
+function inOrder<T>(cards: T[], of: (card: T) => Sortable, places: Places | null): T[] {
+  const text = (a = '', b = '') => (a < b ? -1 : a > b ? 1 : 0)
+  return cards
+    .map((card) => ({ card, by: of(card) }))
+    .sort(({ by: a }, { by: b }) => {
+      const [x, y] = [places?.get(a.key) ?? Infinity, places?.get(b.key) ?? Infinity]
+      if (x !== y) return x - y
+      return STATUS_RANK[b.status] - STATUS_RANK[a.status] || (b.at ?? 0) - (a.at ?? 0) || text(a.name, b.name) || text(a.key, b.key)
+    })
+    .map(({ card }) => card)
+}
+const strongest = (cards: Array<{ status: Status }>): Status => cards.reduce<Status>((top, { status }) => (STATUS_RANK[status] > STATUS_RANK[top] ? status : top), 'idle')
+
+const insideOf = (inside: Inside): Sortable =>
+  inside.item ? { status: inside.item.status, at: inside.item.at, key: `item:${inside.item.id}` } : { status: inside.worker.status, at: inside.worker.at, key: workerKey(inside.worker) }
+
+export function placesOf(bots: VisibleBot[]): Places {
+  const keys = bots.flatMap(({ bot, chats }) => [
+    `bot:${bot.id}`,
+    ...chats.flatMap((chat) => [`chat:${chat.id}`, ...chat.inside.flatMap((x) => [insideOf(x).key, ...(x.item?.workers.map(workerKey) ?? [])])])
+  ])
+  return new Map(keys.map((key, i) => [key, i]))
 }
 
-export function visibleBots(board: Board, prefs: Prefs): Array<{ bot: BotCard; chats: VisibleChat[] }> {
-  return board.bots
-    .map((bot) => ({ bot, chats: bot.chats.flatMap((c) => visibleChat(prefs, c)) }))
+/** A filtered chat has the status of what is left of it, which is also what puts it in its place. */
+function visibleChat(prefs: Prefs, chat: ChatCard): Array<ChatCard & { quiet: boolean }> {
+  if (passes(prefs, chat.status)) return [{ ...chat, quiet: chat.status === 'waiting' }]
+  if (!prefs.filters.includes('waiting') || !chat.items.some(isWaiting)) return []
+  return [{ ...chat, status: 'waiting', quiet: true, items: chat.items.filter(isWaiting), workers: [], finished: 0 }]
+}
+
+/** `places`: where the cards stand now, while they must not move. */
+export function visibleBots(board: Board, prefs: Prefs, places: Places | null = null): VisibleBot[] {
+  const workers = (cards: WorkerCard[]) => inOrder(cards, (worker) => insideOf({ worker }), places)
+  const sorted = (chat: ChatCard & { quiet: boolean }): VisibleChat => {
+    const items = chat.items.map((item) => ({ ...item, workers: workers(item.workers) }))
+    return { ...chat, inside: inOrder<Inside>([...items.map((item) => ({ item })), ...chat.workers.map((worker) => ({ worker }))], insideOf, places) }
+  }
+  const bots = board.bots
+    .map((bot): VisibleBot => {
+      const chats = bot.chats.flatMap((c) => visibleChat(prefs, c)).map(sorted)
+      return { bot: { ...bot, status: strongest(chats) }, chats: inOrder(chats, ({ status, at, id }) => ({ status, at, key: `chat:${id}` }), places) }
+    })
     .filter(({ chats }) => prefs.filters.length === 0 || chats.length > 0)
+  return inOrder(bots, ({ bot: { status, at, id, name } }) => ({ status, at, key: `bot:${id}`, name }), places)
 }
 
 export const STATUS_LABEL: Record<Status, string> = {

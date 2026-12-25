@@ -1,5 +1,5 @@
 // Draws the panel in a headless Chrome with made-up data, checks clicks and keys, and saves PNGs.
-//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|parts|since|messages|messages2|lost|wide|scrollbar|config]      CHROME=<path to a Chrome or Chromium binary>
+//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|parts|since|messages|messages2|lost|order|wide|scrollbar|config]      CHROME=<path to a Chrome or Chromium binary>
 // Needs Node 22.13 or newer. Development only; Orca never loads this file.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -23,9 +23,9 @@ const THEMES = {
 const stub = (theme) => `<style>:root{${Object.entries(THEMES[theme]).map(([k, v]) => `--orca-${k}:${v}`).join(';')}}</style>
 <script>document.documentElement.className='${theme}';window.opened=[];window.answered=[];window.reads=[];window.more=0;window.failRead=false;window.usageReads=0;window.failUsage=false;window.machineReads=0;window.busyNow=[12,14.4];window.beat=()=>{};window.messages={};window.given={};window.saved={backgroundMonitoring:true,statusBarItem:false};window.settingReads=0;window.failSettings=false;window.failSave=false;window.heard=[];
 const data=import('/dev/fixtures.ts');const start=Date.now();window.shift=0;
-window.orca={settings:{async get(){window.settingReads++;if(window.failSettings)throw new Error('down');return{...window.saved}},async set(k,v){if(window.failSave)throw new Error('refused');window.saved[k]=v;window.heard.forEach(f=>f({key:k}))},onDidChange(f){window.heard.push(f);return{dispose(){}}}},plugin:{on(){},async request(name,input){
+window.orca={settings:{async get(){window.settingReads++;if(window.failSettings)throw new Error('down');return{...window.saved}},async set(k,v){if(window.failSave)throw new Error('refused');window.saved[k]=v;window.heard.forEach(f=>f({key:k}))},onDidChange(f){window.heard.push(f);return{dispose(){}}}},plugin:{on(_,f){window.push=f},async request(name,input){
   const m=await data;
-  if(name==='board.get'){if(window.lost)return m.lostBoard(start,window.lost==='known');const b=m.sampleBoard(start,window.messages);if(window.shift){b.bots.unshift({...b.bots[3],id:'new',name:'New bot'})}return b}
+  if(name==='board.get'){if(window.lost)return m.lostBoard(start,window.lost==='known');const b=m.sampleBoard(start,window.messages);if(window.shift){b.bots.unshift({...b.bots[3],id:'new',name:'New bot'})}window.alter?.(b);return b}
   if(name==='ask.get'){const a=structuredClone(m.sampleAsks[input.uid]);return{...a,given:window.given[input.uid]??a.ask.questions.map(()=>null)}}
   if(name==='ask.answer'){window.answered.push(input);const v=await import('/src/view.ts');const qs=m.sampleAsks[input.uid].ask.questions;const said=v.saidBy(qs,input.picks);const g=window.given[input.uid]??=qs.map(()=>null);said.forEach((s,q)=>{if(s)g[q]={state:'sent',said:s}});return{result:'sent',given:structuredClone(g),canRetry:false}}
   if(name==='talk.get'){window.reads.push(input.session);if(window.failRead)throw new Error('down');return (await import('/src/talk.ts')).pickTalk(m.sampleTalk(input.session,window.more),()=>'客服小幫手')}
@@ -179,8 +179,8 @@ try {
     check('six filters in two rows', chips.length === 6 && new Set(chips).size === 2, chips)
     check('a chat shown only for its waiting items is quiet', await js(`(()=>{const c=[...document.querySelectorAll('.card')].find(e=>e.textContent.includes('Newsletter'));const n=c.querySelector('.note');return !!c.querySelector('.row.quiet')&&!c.querySelector('.preview')&&c.querySelectorAll('.item').length===2&&n.offsetHeight<=32&&n.title.endsWith('starts then.')})()`))
     const uses = () => js(`[...document.querySelectorAll('.usage')].map(e=>e.textContent)`)
-    check('each bot shows what it uses, and one with nothing running shows nothing', (await uses()).join('|') === 'CPU 12% · 1.5 GB|CPU 8% · 974 MB||CPU <1% · 158 MB|', await uses())
-    check('its tooltip lists the parts, most memory first', (await js(`document.querySelector('.usage').title`)).split('\n').map((l) => l.split(':')[0]).join('|') === 'Fix the rounding and add a test per currency|Home|Photo upload is slow on older phones|Terminal', await js(`document.querySelector('.usage').title`))
+    check('each bot shows what it uses, and one with nothing running shows nothing', (await uses()).join('|') === 'CPU 8% · 974 MB|CPU <1% · 158 MB|CPU 12% · 1.5 GB||', await uses())
+    check('its tooltip lists the parts, most memory first', (await js(`document.querySelectorAll('.usage')[2].title`)).split('\n').map((l) => l.split(':')[0]).join('|') === 'Fix the rounding and add a test per currency|Home|Photo upload is slow on older phones|Terminal', await js(`document.querySelector('.usage').title`))
     check('a long summary is cut before the figures, the status and the arrow', await js(`(()=>{const c=document.querySelector('.card'),s=c.querySelector('.sum'),old=s.textContent;s.textContent='9 chats · 3 needs you · 2 working · 1 failed · 2 done';const r=e=>c.querySelector(e).getBoundingClientRect();const ok=s.scrollWidth>s.clientWidth&&r('.usage').right<=r('.chev').left&&r('.chev').right<=r('.card-head').right&&c.querySelector('.usage').scrollWidth<=c.querySelector('.usage').offsetWidth;s.textContent=old;return ok})()`))
     await shoot('panel-380-dark.png')
 
@@ -512,6 +512,101 @@ try {
     check('one question has no count', (await js(`document.querySelector('${ONE} .ask-count')`)) === null)
   }
 
+  if (part('order')) {
+    const names = () => js(`[...document.querySelectorAll('.card .name')].map(e=>e.textContent).join()`)
+    const RANK = `['needs-you','working','failed','done','waiting','idle']`
+    const sorted = (of) => js(`(${of}).every(l=>l.every((e,i)=>!i||${RANK}.indexOf(l[i-1])<=${RANK}.indexOf(e)))`)
+    const change = async (code) => {
+      await js(`window.alter=(b)=>{const bot=(n)=>b.bots.find(x=>x.name===n);const set=(n,s,at=Date.now())=>{const x=bot(n);x.at=at;x.chats.forEach(c=>{c.at=at;c.status=s})};${code}};push()`)
+      await wait(400)
+    }
+    const away = () => mouse('mouseMoved', { x: 60, y: 20 })
+    const key$ = () => js(`document.activeElement.dataset.key??''`)
+    for (const [width, theme] of [[320, 'light'], [400, 'dark'], [700, 'light']]) {
+      await show(width, theme, { version: 2, filters: [], folded: {} })
+      await js(`document.getElementById('list').scrollTop=0`)
+      const all = `[[...document.querySelectorAll('.card')].map(e=>e.dataset.s),...[...document.querySelectorAll('.card-body')].map(e=>[...e.querySelectorAll('.row .dot')].map(d=>d.dataset.s)),...[...document.querySelectorAll('.nest')].map(e=>[...e.children].filter(c=>!c.matches('.finished')).map(c=>c.querySelector('.dot').dataset.s))]`
+      check(`${width}px ${theme}: bots, chats, items and workers go by status`, await sorted(all), await js(all))
+      check(`${width}px ${theme}: and bots of one status by time`, (await names()).startsWith('客服小幫手,Release,Harbor,Tidy'), await names())
+      if (folder) await shoot(`order-${width}-${theme}.png`)
+    }
+    const start = async () => {
+      await js(`localStorage.removeItem('bot-cards.answers.v1')`)
+      await show(400, 'dark', { version: 2, filters: [], folded: {} })
+      await away()
+      return names()
+    }
+    // A move keeps focus, messages, folded cards, picks and what is in sight.
+    await start()
+    await js(`(()=>{const c=[...document.querySelectorAll('.card')].find(e=>e.querySelector('.name').textContent==='Tidy');c.querySelector('.talk-arrow').click()})()`)
+    await js(`(()=>{const c=[...document.querySelectorAll('.card')].find(e=>e.querySelector('.name').textContent==='Newsletter');c.querySelector('.card-head').click()})()`)
+    await js(`document.querySelector('${MANY} [data-option="1.0"]').click()`)
+    await wait(500)
+    await js(`(()=>{const c=[...document.querySelectorAll('.card')].find(e=>e.querySelector('.name').textContent==='Tidy');window.talkBox=c.querySelector('.talk');c.querySelector('.talk-arrow').focus({preventScroll:true});const l=document.getElementById('list');l.scrollTop=700;window.seen=[...l.querySelectorAll('.card .row[data-key]')].filter(e=>{const r=e.getBoundingClientRect(),b=l.getBoundingClientRect();return r.top>b.top&&r.bottom<b.bottom&&!c.contains(e)}).map(e=>[e.dataset.key,e.getBoundingClientRect().top])})()`)
+    const focused = await key$()
+    await change(`set('Tidy','needs-you')`)
+    check('a card that needs you moves to the top', (await names()).startsWith('Tidy,'), await names())
+    check('the focus stays with it', focused.startsWith('talk:chat:') && (await key$()) === focused, [focused, await key$()])
+    check('its messages stay open, in the same box', await js(`talkBox.isConnected&&talkBox===document.querySelector('.card .talk')`))
+    check('a folded card stays folded', await js(`(()=>{const c=[...document.querySelectorAll('.card')].find(e=>e.querySelector('.name').textContent==='Newsletter');return !c.querySelector('.card-body')})()`))
+    check('picks stay', await js(`document.querySelector('${MANY} [data-option="1.0"]').classList.contains('on')`))
+    const apart = () => js(`window.seen.map(([k,t])=>Math.round(Math.abs(document.querySelector('#list [data-key="'+k+'"]').getBoundingClientRect().top-t)))`)
+    check('what was in sight has not moved', (await apart()).length > 0 && Math.min(...(await apart())) <= 1, await apart())
+    await js(`document.getElementById('list').scrollTop=0;window.alter=null;push()`)
+    await wait(400)
+    await change(`set('Tidy','needs-you')`)
+    check('at the very top the list stays at the top', (await js(`document.getElementById('list').scrollTop`)) === 0 && (await names()).startsWith('Tidy,'))
+    // Typing.
+    let before = await start()
+    await click(`${ONE} [data-f="other0"]`)
+    await cdp('Input.insertText', { text: '明天再說' })
+    await away()
+    await change(`set('Tidy','needs-you')`)
+    await wait(3200)
+    check('nothing moves while someone types', (await names()) === before && (await js(`document.activeElement.value`)) === '明天再說', await names())
+    await js(`document.querySelector('.chip[data-s="needs-you"]').click()`)
+    check('nor when a filter has the cards drawn meanwhile', (await names()) === '客服小幫手,Release,Tidy', await names())
+    await js('document.activeElement.blur()')
+    await wait(300)
+    check('and the new order comes as soon as that is over', (await names()).startsWith('Tidy,') && (await js(`document.querySelector('${ONE} .ask-input').value`)) === '明天再說', await names())
+    // The countdown.
+    before = await start()
+    await click(`${ONE} [data-option="0.1"]`)
+    await away()
+    await change(`set('Tidy','needs-you')`)
+    check('nothing moves during the countdown', (await phase(ONE)) === 'pending' && (await names()) === before, [await phase(ONE), await names()])
+    for (let i = 0; i < 80 && (await phase(ONE)) === 'pending'; i++) await wait(100)
+    await wait(400)
+    check('and the order comes when it is over', (await sent()) === 1 && (await names()).startsWith('Tidy,'), [await sent(), await names()])
+    before = await start()
+    await click(`${ONE} [data-option="0.1"]`)
+    await change(`set('Tidy','needs-you')`)
+    await click(`${ONE} [data-f="undo"]`)
+    await away()
+    for (let i = 0; i < 40 && (await names()) === before; i++) await wait(100)
+    check('also after Undo', (await sent()) === 0 && (await names()).startsWith('Tidy,'), await names())
+    // The pointer.
+    before = await start()
+    const at = await point('.card .row[data-key]')
+    const pressedKey = await js(`document.elementFromPoint(${at.x},${at.y}).closest('[data-key]').dataset.key`)
+    await mouse('mousePressed', at)
+    await change(`set('Tidy','needs-you')`)
+    check('nothing moves while the pointer is pressed', (await names()) === before, await names())
+    await mouse('mouseReleased', at)
+    await wait(300)
+    check('the press still does its work, on what was pressed', (await js(`window.opened.map(o=>'chat:'+o.chatId).join()`)) === pressedKey, [pressedKey, await js('window.opened')])
+    check('and then the order comes', (await names()).startsWith('Tidy,'), await names())
+    // Filters, and a folded question.
+    await show(400, 'dark', { version: 2, filters: ['waiting'], folded: {} })
+    check('with a filter every card shows the status of what is left', await js(`[...document.querySelectorAll('.card, .card .dot')].every(e=>e.dataset.s==='waiting')&&document.querySelectorAll('.card').length>1`), await names())
+    await start()
+    await js(`window.messages={20:'replying'};push()`)
+    await wait(400)
+    check('a folded question counts as Working while the chat replies', (await names()).startsWith('客服小幫手,Harbor,Release,Tidy,'), await names())
+    await js(`window.messages={20:'over'};push()`)
+    await wait(400)
+    check('and as Needs you afterwards', (await names()).startsWith('Release,客服小幫手,Harbor,'), await names())
+  }
   if (part('lost')) {
     const meta = () => text('.section .meta')
     const cards = () => js(`document.querySelectorAll('#list .card').length`)

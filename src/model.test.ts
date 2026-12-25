@@ -278,7 +278,7 @@ test('counts take bot chats once, never the cards inside or an agent of your own
   assert.equal(total(b), 3)
 })
 
-test('bots go by newest chat activity, not status; closed chats count', () => {
+test('the board itself goes by newest chat activity, closed chats too; the panel puts status first', () => {
   const chatsByBot = { Ada: [chat(1, { home: true, lastActivityAt: ago(50) })], Bo: [chat(20, { home: true, lastActivityAt: ago(900) })] }
   const quiet = { agents: [], itemsByBot: { Bo: [item(1, 'needs_you', { chatId: id(20), lastActivityAt: ago(1) })] } }
   assert.deepEqual(build({ ...quiet, chatsByBot }).bots.map((x) => x.name), ['Ada', 'Bo'])

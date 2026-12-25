@@ -35,11 +35,14 @@ import {
   keepOpen,
   mergePrefs,
   oldNote,
+  placesOf,
   summary,
   timeAgo,
   toggleFilter,
   toggleFold,
   visibleBots,
+  workerKey,
+  type Places,
   type Prefs,
   type VisibleChat
 } from '../src/view'
@@ -206,6 +209,30 @@ function tickPulse(): void {
 const esc = (s: unknown) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 
+/** The lines in sight, and how far down they are. */
+function inSight(): Map<string, number> {
+  const seen = new Map<string, number>()
+  if (!list.scrollTop) return seen
+  const box = list.getBoundingClientRect()
+  for (const el of list.querySelectorAll<HTMLElement>('[data-key]')) {
+    const r = el.getBoundingClientRect()
+    if (r.height && r.bottom > box.top && r.top < box.bottom) seen.set(el.dataset.key!, r.top)
+  }
+  return seen
+}
+
+/** Scrolls so that what was in sight still is, where it was. Of lines that moved apart, the one that moved least counts. */
+function stayAt(seen: Map<string, number>): void {
+  let least: number | null = null
+  for (const el of seen.size ? list.querySelectorAll<HTMLElement>('[data-key]') : []) {
+    const was = seen.get(el.dataset.key!)
+    if (was === undefined) continue
+    const by = el.getBoundingClientRect().top - was
+    if (least === null || Math.abs(by) < Math.abs(least)) least = by
+  }
+  if (least) list.scrollTop += least
+}
+
 /** Drawing replaces the nodes, so it happens only when something changed, and keeps the focus. */
 function draw(el: HTMLElement, html: string): void {
   if (drawn.get(el) === html) return
@@ -213,6 +240,7 @@ function draw(el: HTMLElement, html: string): void {
   const active = el.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null
   const key = active?.dataset.key
   const putBack = el === list ? keepTalks() : null
+  const seen = el === list ? inSight() : null
   el.innerHTML = html
   if (el === list) {
     placeAsks()
@@ -221,10 +249,13 @@ function draw(el: HTMLElement, html: string): void {
     moved()
     // A question card is the same element before and after, text box and all.
     if (active?.isConnected) active.focus({ preventScroll: true })
+    stayAt(seen!)
   }
   if (key) [...el.querySelectorAll<HTMLElement>('[data-key]')].find((x) => x.dataset.key === key)?.focus({ preventScroll: true })
 }
 const drawn = new Map<HTMLElement, string>()
+/** Where the cards were drawn last. */
+let places: Places = new Map()
 
 /** `own`: the person asked for it. Otherwise the list waits while they are busy with a question. */
 function render(own = false): void {
@@ -248,9 +279,10 @@ function render(own = false): void {
     draw(list, '<p class="empty">Waiting for Orca…</p>')
     return
   }
-  if (!own && (busyWithQuestion() || selectingInTalk)) return updateTalks(shown)
+  if (!own && (busyWithQuestion() || pressed)) return updateTalks(shown)
   targets = new Map()
-  const bots = visibleBots(shown, prefs)
+  const bots = visibleBots(shown, prefs, mustStay() ? places : null)
+  places = placesOf(bots)
   const chatCount = shown.bots.reduce((n, b) => n + b.chats.length, 0)
   draw(
     list,
@@ -342,7 +374,7 @@ function chatLine(chat: VisibleChat): string {
 
 function chatBlock(chat: VisibleChat): string {
   const inside =
-    chat.items.map((i) => itemCard(i, chat)).join('') + chat.workers.map(workerCard).join('') + finished(chat.finished)
+    chat.inside.map((x) => (x.item ? itemCard(x.item, chat) : workerCard(x.worker))).join('') + finished(chat.finished)
   return `<div class="chat"><div class="chat-line">${talkButton(`chat:${chat.id}`, chat.title)}${chatLine(chat)}${chatButton(`chat-open:${chat.id}`, chat.open)}</div>${talkSlot(`chat:${chat.id}`)}${inside ? `<div class="nest">${inside}</div>` : ''}</div>`
 }
 
@@ -390,9 +422,6 @@ function talkButton(key: string, name: string): string {
   return `<button class="talk-arrow" data-key="talk:${esc(key)}" data-act="talk" data-talk-of="${esc(key)}" aria-expanded="${open}" aria-label="${esc(`Messages of ${name}`)}" title="${open ? 'Hide' : 'Show'} messages"><span class="chev${open ? ' open' : ''}" aria-hidden="true">▶</span></button>`
 }
 const talkSlot = (key: string) => (talks.has(key) ? `<div class="talk-slot" data-talk="${esc(key)}"></div>` : '')
-
-/** Stays the same when a worker gets a follow-up task, so its open messages stay open. */
-const workerKey = (w: WorkerCard) => `worker:${w.talk.session ?? w.id}`
 
 function workerCard(w: WorkerCard): string {
   const key = workerKey(w)
@@ -467,14 +496,27 @@ function undoAll(): void {
   for (const { card } of asks.values()) card.reply.undo()
 }
 
+const countingDown = () => [...asks.values()].some(({ card }) => card.reply.at.phase === 'pending' && card.el.isConnected)
+
+/** Cards keep their places while an answer is typed or counts down, also when a press or a long pause has them drawn. */
+const mustStay = () => pressed || countingDown() || (document.hasFocus() && !!document.activeElement?.closest('.ask-type'))
+
+/** Shows what waited, once a press has done its work: a click comes after the pointer is up. */
+let settling: ReturnType<typeof setTimeout> | undefined
+function settleSoon(): void {
+  clearTimeout(settling)
+  settling = setTimeout(() => render(), 50)
+}
+
 /** Pointing at a question card, typing in it, or waiting out its countdown. */
 function busyWithQuestion(): boolean {
-  if ([...asks.values()].some(({ card }) => card.reply.at.phase === 'pending' && card.el.isConnected)) return true
+  if (countingDown()) return true
   if (Date.now() - touchedAt > BUSY_MS) return false
-  return !!list.querySelector('.item:hover .ask') || !!document.activeElement?.closest('.ask-type')
+  return !!list.querySelector('.item:hover .ask:not([data-phase="sent"])') || !!document.activeElement?.closest('.ask-type')
 }
 
 function createAsk(ask: { uid: string; event: string }, item: ItemCard): AskEntry {
+  let counting = false
   const reply = createReply({
     ...ask,
     get: (uid) => orca.plugin.request('ask.get', { uid }, { timeoutMs: 60_000 }) as Promise<AskView>,
@@ -484,6 +526,8 @@ function createAsk(ask: { uid: string; event: string }, item: ItemCard): AskEntr
     changed(own) {
       if (!own) return render()
       entry.card.draw()
+      if (counting && reply.at.phase !== 'pending') settleSoon()
+      counting = reply.at.phase === 'pending'
     },
     sent: () => void refresh()
   })
@@ -548,8 +592,8 @@ window.addEventListener('resize', () => asks.forEach(({ card }) => card.fit()))
 
 type TalkEntry = TalkRead & { box: TalkBox }
 const talks = new Map<string, TalkEntry>()
-/** Text in a conversation is being selected with the pointer; a redraw now would end that. */
-let selectingInTalk = false
+/** The pointer is down: a redraw now would take away what is pressed, or end a selection. */
+let pressed = false
 
 function toggleTalk(key: string, label: string): void {
   const entry = talks.get(key)
@@ -610,8 +654,16 @@ async function readTalk(entry: TalkEntry, info: TalkInfo): Promise<void> {
   }
 }
 
-list.addEventListener('pointerdown', (e) => (selectingInTalk = !!(e.target as HTMLElement).closest('.talk')))
-for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, () => (selectingInTalk = false))
+function letGo(): void {
+  if (!pressed) return
+  pressed = false
+  settleSoon()
+}
+window.addEventListener('pointerdown', () => (pressed = true), true)
+for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, letGo)
+// Let go outside the panel.
+window.addEventListener('pointermove', (e) => !e.buttons && letGo(), { passive: true })
+list.addEventListener('focusout', (e) => (e.target as HTMLElement).closest('.ask-type') && settleSoon())
 
 // ------------------------------------------------------------------------------------------------
 // Actions. Everything clickable is a button, so Tab, Enter and Space work without any key handling.
