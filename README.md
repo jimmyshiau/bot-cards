@@ -126,8 +126,13 @@ own notes, answers sent from a card and messages from Slack do not count. When i
   other message and folds the question too.
 - Words that were already said in the chat do not count, because a repeating automation sends the same ones each time.
   A short text you repeat, such as "ok", therefore leaves the card open.
-- The card also stays open after a message sent while the chat was still busy, one sent while the panel was closed, one
-  with only a picture, a slash command, and right after the plugin starts.
+- A message sent while the panel was closed counts too: when you open the panel, the plugin looks for new messages below
+  the last one it knew. Orca does not say which turn a message belongs to, so if several turns ran meanwhile, a question
+  asked in one of them stays open, even when you wrote after it.
+- A message sent while the chat was busy folds only questions from before that turn.
+- The card also stays open when the plugin started in between or had not yet read the chat at rest, when the last known
+  message was the same as another one or is no longer among the newest 60 entries of the chat, and after a message with
+  only a picture or a slash command.
 
 ## Access
 
@@ -144,7 +149,7 @@ only these `orca` commands (all with `--json`):
 | `orchestration worker-list --terminal-state retained` and `reclaimable`, `--limit 100` | once a minute |
 | `orchestration dispatch-show --task <id>` | once per worker and state, at most 16 a refresh |
 | `orchestration task-list --run <id>` | when a worker on screen has no title yet |
-| `agent read <session> --limit 60` | reads an agent's messages: for a card whose arrow you opened, as described above; and when a chat with an older open question starts a new turn, to see whether a new message began it (up to 6 tries while working and 6 after) |
+| `agent read <session> --limit 60` | reads an agent's messages: for a card whose arrow you opened, as described above; and when a chat with an older open question has had a new turn, to see whether a new message came (up to 6 tries while working and 6 after; never while the panel is closed) |
 | `diagnostics memory` | every 10 s while the panel is visible, for the bot cards |
 | `bot list` | once a minute |
 | `bot chats --bot <name> --all` | per bot, every 30 s or when one of its chats changes state |

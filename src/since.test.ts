@@ -3,7 +3,7 @@ import { isAllowed } from './cli'
 import type { AskView, Board, ItemCard } from './protocol'
 import { createReader } from './reader'
 import { createReply } from './reply'
-import { isNewMessage } from './since'
+import { isNewMessage, newMessageAfter } from './since'
 import { countStatuses, keepOpen, mergePrefs, visibleBots } from './view'
 
 const T0 = 1_800_000_000_000
@@ -210,13 +210,142 @@ test('after a restart nothing folds until a message is seen to arrive', async ()
   assert.deepEqual(looks(await t.item()), REPLYING)
 })
 
-test('a message that came while no panel was open is not guessed at', async () => {
+/** Nothing is read while no panel is open: only the events arrive. */
+const later = (t: ReturnType<typeof story>) => void (t.s.now += 600_000)
+
+test('panel closed: one message folds the older question when it opens, and nothing was read meanwhile', async () => {
   const t = await waiting()
+  const before = t.s.calls.length
   t.turn('Let us talk about the date first')
+  later(t)
+  t.end()
+  assert.equal(t.s.calls.length, before)
+  assert.deepEqual(looks(await t.item()), OVER)
+  assert.deepEqual(looks(await t.item()), OVER)
+})
+
+test('panel closed: a message among several turns folds the older question, whatever came last', async () => {
+  const mine = 'Let us talk about the date first'
+  for (const turns of [[mine, MAIL], [MAIL, mine], [mine, null], [MAIL, mine, null, MAIL], [mine, 'And the place']]) {
+    const t = await waiting()
+    for (const words of turns) {
+      later(t)
+      t.turn(words)
+      t.end()
+    }
+    later(t)
+    assert.deepEqual(looks(await t.item()), OVER, JSON.stringify(turns))
+  }
+})
+
+test('panel closed: turns without a new message leave the question open', async () => {
+  for (const turns of [[MAIL], [MAIL, null], [null, null], ['/compact', MAIL], ['Plan the release', MAIL]]) {
+    const t = await waiting()
+    for (const words of turns) {
+      later(t)
+      t.turn(words)
+      t.end()
+    }
+    assert.deepEqual(looks(await t.item()), OPEN, JSON.stringify(turns))
+    const reads = t.s.calls.filter((c) => c === 'agent read').length
+    for (let i = 0; i < 40; i++) await t.board()
+    assert.ok(t.s.calls.filter((c) => c === 'agent read').length - reads <= 6)
+  }
+})
+
+test('panel closed: a conversation that does not show the last words is read a few times at most', async () => {
+  const t = await waiting()
+  t.turn(MAIL)
   t.end()
   t.turn(null)
   t.end()
-  assert.deepEqual(looks(await t.item()), OPEN)
+  t.s.asked = 'hello'
+  for (let i = 0; i < 100; i++) assert.deepEqual(looks(await t.item()), OPEN)
+  const reads = t.s.calls.filter((c) => c === 'agent read').length
+  assert.ok(reads > 1 && reads <= 6, String(reads))
+})
+
+test('panel closed: a question asked in one of those turns stays open', async () => {
+  // In the message's own turn, after it in a turn that started by itself, and in an earlier turn, which cannot be told.
+  for (const [turns, asks] of [[['Let us talk'], 0], [['Let us talk', null], 1], [['Let us talk', null], 0], [[MAIL, 'Let us talk'], 0]] as const) {
+    const t = await waiting()
+    for (const [i, words] of turns.entries()) {
+      later(t)
+      t.turn(words)
+      if (i === asks) t.ask(2)
+      t.end()
+    }
+    const items = (await t.board()).bots[0].chats[0].items
+    assert.deepEqual(items.map((i) => [i.number, looks(i)]).sort(), [[1, OVER], [2, OPEN]], JSON.stringify([turns, asks]))
+  }
+})
+
+test('panel closed: the chat still replies when it opens', async () => {
+  const one = await waiting()
+  one.turn('Let us talk about the date first')
+  assert.deepEqual(looks(await one.item()), REPLYING)
+  one.end()
+  assert.deepEqual(looks(await one.item()), OVER)
+  // Which turn is the message's cannot be told here, only that it is newer than the question.
+  for (const turns of [['Let us talk', MAIL], [MAIL, 'Let us talk']]) {
+    const t = await waiting()
+    t.turn(turns[0])
+    t.end()
+    t.turn(turns[1])
+    assert.deepEqual(looks(await t.item()), OVER)
+    t.end()
+    assert.deepEqual(looks(await t.item()), OVER)
+  }
+  const mail = await waiting()
+  mail.turn(MAIL)
+  mail.end()
+  mail.turn(null)
+  assert.deepEqual(looks(await mail.item()), OPEN)
+  mail.end()
+  assert.deepEqual(looks(await mail.item()), OPEN)
+})
+
+test('panel closed: a plugin restart in between leaves the question open', async () => {
+  for (const when of [0, 1]) {
+    const t = await waiting()
+    if (!when) t.restart()
+    t.turn('Let us talk about the date first')
+    t.end()
+    if (when) t.restart()
+    t.turn(MAIL)
+    t.end()
+    assert.deepEqual(looks(await t.item()), OPEN)
+    assert.deepEqual(looks(await t.item()), OPEN)
+  }
+})
+
+test('what a chat was asked counts as known only once Orca has written down the end of its turn', async () => {
+  const t = await waiting()
+  t.turn('First')
+  await t.board()
+  const early = { asked: t.s.asked, at: t.s.at }
+  later(t)
+  t.s.talk.push('Sent in the middle')
+  t.ask(2)
+  t.end()
+  const ended = { asked: t.s.asked, at: t.s.at }
+  Object.assign(t.s, early)
+  await t.board()
+  Object.assign(t.s, ended)
+  t.turn(null)
+  t.end()
+  assert.deepEqual(looks(await t.item(2)), OPEN)
+})
+
+test('a message counts as newer only below the last known words, when their place is certain', () => {
+  const user = (...texts: string[]) => texts.map((text) => ({ kind: 'message', role: 'user', text }))
+  assert.equal(newMessageAfter('Go on', user('Old', 'Go on', 'New', MAIL)), true)
+  assert.equal(newMessageAfter('Go on', user('Old', 'Go on', MAIL)), false)
+  assert.equal(newMessageAfter('Go on', user('Old', 'New')), null, 'too far up')
+  assert.equal(newMessageAfter('Go on', user('Go on', 'New', 'Go on')), null, 'twice')
+  assert.equal(newMessageAfter('Go on', user('Go on', 'New', '[Orca: Slack · #team · from Sam] <<< Go on >>>')), null)
+  assert.equal(newMessageAfter('', user('New')), null)
+  assert.equal(newMessageAfter('Go on', user('Check the build', 'Go on', 'Check the build')), false, 'an automation')
 })
 
 test('what the chat was asked can be written down late, and reading it can fail', async () => {

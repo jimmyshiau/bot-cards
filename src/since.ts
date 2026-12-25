@@ -12,6 +12,7 @@ const SLACK_MS = 1000
 const MAX_READS = 6
 const MAX_CHATS = 500
 
+const couldBeOwners = (words: string): boolean => !!words && !words.startsWith('/') && !FROM_ORCA.test(words) && !CARD_ANSWER.test(words)
 const flat = (text: unknown): string => (typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '')
 
 type Turn = {
@@ -23,8 +24,22 @@ type Turn = {
   not: string | null
   reads: number
 }
+/** The turns since the chat was last read at rest, for example while no panel was open. */
+type Gap = {
+  /** The last words from before them. */
+  after: string
+  /** When the first of them began. A message that comes after those words is not older than this. */
+  start: number
+  /** Looked at, up to the newest start or end of a turn. */
+  done: boolean
+  reads: number
+  asks: number
+}
 type Chat = {
   state: string
+  /** When its last turn ended, if that was seen. */
+  ended: number | null
+  gap: Gap | null
   /** Null: its start was not seen, or not what came before it. */
   turn: Turn | null
   /** What the chat had last been asked, read while it was at rest. */
@@ -46,11 +61,27 @@ export function isNewMessage(words: string, entries: unknown): boolean | null {
   return same.length === 1 && !FROM_ORCA.test(same[0]) && !CARD_ANSWER.test(same[0])
 }
 
+/**
+ * Whether a new message comes after these words, the last ones known. Nothing tells which turn a message began, and a
+ * turn can start without one, but a message further down than the known words is newer than they are. Null: cannot tell.
+ */
+export function newMessageAfter(known: string, entries: unknown): boolean | null {
+  const texts = (Array.isArray(entries) ? entries : []).filter((e) => e?.kind === 'message' && e.role === 'user').map((e) => flat(e.text))
+  const start = known.replace(/(?:…|\.\.\.)$/, '').trimEnd()
+  if (!start) return null
+  // Also inside other text, as Slack messages are: with two places it is not known which one was meant.
+  const places = texts.flatMap((t, i) => (t.includes(start) ? [i] : []))
+  if (places.length !== 1) return null
+  const at = texts[places[0]]
+  if (known.length < CUT ? at !== known : !at.startsWith(start)) return null
+  return texts.slice(places[0] + 1).some((t) => couldBeOwners(t) && isNewMessage(t, entries) === true)
+}
+
 export function createSince() {
   const chats = new Map<string, Chat>()
 
   function start(id: string, state: string): Chat {
-    const chat: Chat = { state, turn: null, rest: null, since: null }
+    const chat: Chat = { state, ended: null, gap: null, turn: null, rest: null, since: null }
     chats.set(id, chat)
     for (const old of chats.keys()) {
       if (chats.size <= MAX_CHATS) break
@@ -61,7 +92,7 @@ export function createSince() {
 
   /** The words that began this turn, when they are new and could be a person's. */
   const candidate = (turn: Turn, words: string): boolean =>
-    !turn.found && !!words && words !== turn.before.words && words !== turn.not && !words.startsWith('/') && !FROM_ORCA.test(words) && !CARD_ANSWER.test(words)
+    !turn.found && words !== turn.before.words && words !== turn.not && couldBeOwners(words)
 
   return {
     /** From Orca's event for each change: the state of the chat's own agent, and when it began. */
@@ -71,10 +102,14 @@ export function createSince() {
       if (state === 'working' && chat.state === 'done') {
         // After a permission or a question the same turn goes on; only one that follows an ended turn is new.
         chat.turn = chat.rest && chat.rest.at < at ? { start: at, before: chat.rest, found: false, not: null, reads: 0 } : null
+        if (chat.rest) chat.gap = chat.rest.at < at ? { after: chat.rest.words, start: at, done: false, reads: 0, asks: 0 } : null
+        else if (chat.gap) Object.assign(chat.gap, { done: false, reads: 0, asks: 0 })
         chat.rest = null
       } else if (state === 'done' && chat.state !== 'done') {
         chat.rest = null
+        chat.ended = at
         if (chat.turn) chat.turn.reads = 0
+        if (chat.gap) Object.assign(chat.gap, { done: false, reads: 0, asks: 0 })
       }
       chat.state = state
     },
@@ -87,7 +122,8 @@ export function createSince() {
       const chat = chats.get(id)
       if (!chat || at === null) return false
       const words = flat(lastAsked)
-      if (chat.state === 'done') chat.rest = { words, at }
+      // Until Orca has written down the end of the turn, a message sent in the middle of it can be missing.
+      if (chat.state === 'done' && (chat.ended === null || at >= chat.ended - SLACK_MS)) chat.rest = { words, at }
       const { turn } = chat
       // Orca writes this down a moment after the turn begins; until then it is about the turn before.
       return !!turn && at !== turn.before.at && at >= turn.start - SLACK_MS && candidate(turn, words)
@@ -107,10 +143,29 @@ export function createSince() {
       const turn = chats.get(id)?.turn
       return turn && !turn.found ? turn.start : null
     },
+    /** The turns since the chat was last known that are still to be looked at. One that is running is left to `asked`. */
+    gap(id: string): { after: string; start: number } | null {
+      const chat = chats.get(id)
+      const gap = chat?.gap
+      if (!gap || gap.done || gap.reads >= MAX_READS || (chat.since !== null && chat.since >= gap.start)) return null
+      return chat.state !== 'done' && chat.turn ? null : { after: gap.after, start: gap.start }
+    },
+    /** What the conversation showed for them. `whole`: it is up to date, so there is no need to look again. */
+    passed(id: string, start: number, isNew: boolean | null, whole: boolean): void {
+      const chat = chats.get(id)
+      if (!chat?.gap || chat.gap.start !== start) return
+      if (isNew) chat.since = Math.max(chat.since ?? 0, start)
+      chat.gap.reads++
+      chat.gap.done = isNew === true || whole
+    },
     /** Whether to read this chat again now. Gives up after a few times. */
     again(id: string): boolean {
       const turn = chats.get(id)?.turn
       return !!turn && !turn.found && turn.not === null && turn.reads++ < MAX_READS
+    },
+    againGap(id: string): boolean {
+      const gap = chats.get(id)?.gap
+      return !!gap && gap.asks++ < MAX_READS
     },
     of(id: string): Since | null {
       const chat = chats.get(id)

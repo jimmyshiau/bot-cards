@@ -17,7 +17,7 @@ import {
   type RawWorkspace
 } from './model'
 import type { Board, Usage } from './protocol'
-import { createSince, isNewMessage } from './since'
+import { createSince, isNewMessage, newMessageAfter } from './since'
 import { usageOf } from './usage'
 
 const BOTS_TTL = 60_000
@@ -142,16 +142,24 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
   const waits = (bot: string, chatId: string, start: number | null): boolean =>
     start !== null && !!items.get(bot)?.value.some((item) => item.chatId === chatId && askedBefore(item, start))
 
-  /** Reads a conversation, once a turn at most, to know whether a new message began the turn. */
+  /** Reads a conversation, once a turn at most when that answers it, to know whether a new message came. */
   async function findMessage(bot: string, chat: RawChat): Promise<void> {
     const unsure = since.asked(chat.id, chat.lastAsked, chat.lastActivityAt ?? null)
     const start = since.open(chat.id)
-    if (!unsure || start === null || !waits(bot, chat.id, start)) return
+    const one = unsure && waits(bot, chat.id, start)
+    const gap = since.gap(chat.id)
+    const several = gap !== null && waits(bot, chat.id, gap.start)
+    if (!one && !several) return
     try {
       const { entries } = await run<{ entries: unknown }>(['agent', 'read', `orca_session_id:${chat.id}`, '--limit', '60'])
       const isNew = isNewMessage(String(chat.lastAsked).replace(/\s+/g, ' ').trim(), entries)
-      if (isNew !== null) since.found(chat.id, chat.lastAsked, start, isNew)
+      if (one && start !== null && isNew !== null) since.found(chat.id, chat.lastAsked, start, isNew)
+      if (several) {
+        const passed = newMessageAfter(gap.after, entries)
+        since.passed(chat.id, gap.start, passed, passed === null || isNew !== null)
+      }
     } catch {
+      if (several) since.passed(chat.id, gap.start, null, false)
       // Not known, so its questions stay as they are.
     }
   }
@@ -194,7 +202,11 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
     for (const name of names) {
       const state = (states.get(name) ?? []).sort().join(' ')
       const known = chats.get(name)?.value ?? []
-      const unsure = known.filter((c) => waits(name, c.id, since.open(c.id)) && since.again(c.id)).length > 0
+      const unsure = known.filter((c) => {
+        const turn = waits(name, c.id, since.open(c.id)) && since.again(c.id)
+        const gap = waits(name, c.id, since.gap(c.id)?.start ?? null) && since.againGap(c.id)
+        return turn || gap
+      }).length > 0
       const changed = unsure || (paneStates.has(name) && paneStates.get(name) !== state)
       paneStates.set(name, state)
       const c = chats.get(name)
