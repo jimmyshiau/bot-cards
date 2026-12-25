@@ -6,6 +6,14 @@ import type { AskView, Board, Gpu, Machine, Pressure, Usage } from '../src/proto
 const uidOf = (n: number) => `0a1b2c3d-0000-4000-8000-${String(n).padStart(12, '0')}`
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
+export const LOST = "Bot Cards cannot find Orca's command line tool. It keeps trying; if Orca was just updated, this can take a moment."
+
+/** The same while Orca's tool cannot be started, as a worker says it that knows the bots, or one that just started. */
+export function lostBoard(now: number, knows: boolean): Board {
+  const inputs = sampleInputs(now)
+  return buildBoard({ ...inputs, bots: knows ? inputs.bots : [], errors: [LOST], old: { since: knows ? now - 180_000 : null } })
+}
+
 /** `messages`: chats, by number, that a message came into half a minute ago, and whether they are still on it. */
 export function sampleBoard(now: number, messages: Record<number, 'replying' | 'over'> = {}): Board {
   const inputs = sampleInputs(now)

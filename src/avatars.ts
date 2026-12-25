@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resourceDirs } from './resources'
+import { resourceDirs, type Place } from './resources'
 import type { BotAvatar } from './protocol'
 
 const SIPS = '/usr/bin/sips'
@@ -43,14 +43,16 @@ export function mascotFileFor(id: string, files: readonly string[]): string | nu
 
 let assets: { dir: string; files: string[] } | null = null
 
-function mascotAssets(): { dir: string; files: string[] } | null {
-  for (const root of assets ? [] : resourceDirs()) {
+export function mascotAssets(place?: Place): { dir: string; files: string[] } | null {
+  if (assets && !place) return assets
+  for (const root of resourceDirs(place)) {
     const dir = join(root, 'app.asar.unpacked', 'out', 'renderer', 'assets')
     if (!existsSync(dir)) continue
-    assets = { dir, files: readdirSync(dir) }
-    break
+    const found = { dir, files: readdirSync(dir) }
+    if (!place) assets = found
+    return found
   }
-  return assets
+  return null
 }
 
 /** A small copy where macOS `sips` can make one; elsewhere the picture as it is. */

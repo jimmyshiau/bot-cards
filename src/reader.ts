@@ -1,7 +1,7 @@
 // Reads bots, chats, items, agents and workers, with a cache per source so a refresh costs few `orca`
 // calls: three every round, a handful of bots whose copy is old or whose chats just changed, and one
 // lookup per worker the first time it is seen or its state changes.
-import type { RunOrca } from './cli'
+import type { OrcaError, RunOrca } from './cli'
 import {
   askedBefore,
   buildBoard,
@@ -85,7 +85,17 @@ export type Sources = {
   now?: () => number
 }
 
-export function createReader({ run, workspaces, now: clock = Date.now }: Sources) {
+export function createReader({ run: runOrca, workspaces, now: clock = Date.now }: Sources) {
+  /** What to say while Orca's tool cannot be started. Nothing was read then, so no copy counts as read either. */
+  let lost: string | null = null
+  /** When everything was last read. */
+  let goodAt: number | null = null
+  const run: RunOrca = (args) =>
+    runOrca(args).catch((e: OrcaError) => {
+      if (e?.lost) lost = e.message
+      throw e
+    }) as any
+
   let bots: Cached<RawBot[]> | undefined
   const chats = new Map<string, Cached<RawChat[]>>()
   const items = new Map<string, Cached<RawItem[]>>()
@@ -118,6 +128,13 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
     return bots?.value ?? []
   }
 
+  /** A copy that could not be read again is good for its usual time, unless no command starts at all. */
+  function failed<T>(cache: Map<string, Cached<T[]>>, bot: string, now: number): void {
+    const value = cache.get(bot)?.value
+    if (!lost) cache.set(bot, { at: now, value: value ?? [] })
+    else if (value) cache.set(bot, { at: 0, value })
+  }
+
   async function readChats(bot: string, now: number, errors: Set<string>): Promise<void> {
     try {
       const r = await run<{ chats: any[] }>(['bot', 'chats', '--bot', bot, '--all'])
@@ -134,7 +151,7 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
       await Promise.all(value.map((c) => findMessage(bot, c)))
     } catch (e) {
       errors.add((e as Error).message)
-      chats.set(bot, { at: now, value: chats.get(bot)?.value ?? [] })
+      failed(chats, bot, now)
     }
   }
 
@@ -182,7 +199,7 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
       items.set(bot, { at: now, value })
     } catch (e) {
       errors.add((e as Error).message)
-      items.set(bot, { at: now, value: items.get(bot)?.value ?? [] })
+      failed(items, bot, now)
     }
   }
 
@@ -283,6 +300,9 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
       }
     } catch {
       // Tried again later; until then only an item that links it can show it.
+      if (!lost) return
+      if (before) dispatches.set(row.dispatchId, before)
+      else dispatches.delete(row.dispatchId)
     }
   }
 
@@ -299,7 +319,7 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
     const keptIds = new Set((kept?.value ?? []).map((r) => r.dispatchId))
     const urgency = (row: Row) => (row.liveness === 'live' ? 0 : keptIds.has(row.dispatchId) ? 1 : 2)
     const due = rows.filter((row) => needsLookUp(row, now)).sort((a, b) => urgency(a) - urgency(b))
-    await Promise.all(due.slice(0, LOOKUPS_PER_ROUND).map((row) => lookUp(row, now)))
+    if (!lost) await Promise.all(due.slice(0, LOOKUPS_PER_ROUND).map((row) => lookUp(row, now)))
 
     // Titles come per run. A task with none yet is asked for at once, then once a minute.
     const runs = new Map<string, string[]>()
@@ -314,7 +334,7 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
       const shown = review || (ended ? now - ended < 30 * 60_000 : row.liveness === 'live')
       if (shown && now - (titlesAskedAt.get(row.taskId) ?? -Infinity) >= RETRY_MS) runs.set(entry.runId, [...(runs.get(entry.runId) ?? []), row.taskId])
     }
-    await Promise.all(
+    if (!lost) await Promise.all(
       [...runs].map(async ([id, taskIds]) => {
         for (const taskId of taskIds) titlesAskedAt.set(taskId, now)
         try {
@@ -322,6 +342,7 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
           for (const t of list(r.tasks)) if (text(t?.id) && text(t?.title)) titles.set(t.id, t.title)
         } catch {
           // Until then the card has another name.
+          if (lost) for (const taskId of taskIds) titlesAskedAt.delete(taskId)
         }
       })
     )
@@ -352,7 +373,9 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
 
   async function read(): Promise<Board> {
     const now = clock()
+    lost = null
     const errors = new Set<string>()
+    const other = new Set<string>()
     const [botList, , , workers] = await Promise.all([
       readBots(now, errors),
       run<{ agents: RawAgent[] }>(['agent', 'list']).then(
@@ -364,14 +387,16 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
       ),
       workspaces().then(
         (value) => void (places = value),
-        (e: Error) => void errors.add(`workspaces: ${e.message}`)
+        (e: Error) => void other.add(`workspaces: ${e.message}`)
       ),
       readWorkers(now, errors)
     ])
-    await readBotData(botList.map((b) => b.name).filter((n) => !n.startsWith('-')), now, errors)
+    if (!lost) await readBotData(botList.map((b) => b.name).filter((n) => !n.startsWith('-')), now, errors)
     const pick = <T>(cache: Map<string, Cached<T>>) => Object.fromEntries([...cache].map(([name, entry]) => [name, entry.value]))
+    if (!lost) goodAt = now
     known = {
       now,
+      ...(lost ? { old: { since: goodAt } } : {}),
       bots: botList,
       chatsByBot: pick(chats),
       itemsByBot: pick(items),
@@ -384,7 +409,8 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
         const found = since.of(c.id)
         return found ? [[c.id, found]] : []
       })),
-      errors: [...errors]
+      // One reason for all of them, so one line.
+      errors: [...(lost ? [lost] : errors), ...other]
     }
     return buildBoard(known)
   }

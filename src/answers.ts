@@ -202,7 +202,7 @@ export function createAnswers({ run, botOf, chatOpen }: AnswerSources) {
       if (obj(r).status === 'accepted') return { state: 'sent' }
     } catch (e) {
       const error = e instanceof OrcaError ? e : null
-      if (!retry && error?.unsent) return no(`Orca refused it, so nothing was sent: ${error.message}`)
+      if (!retry && error?.unsent) return no(error.lost ? `Nothing was sent. ${error.message}` : `Orca refused it, so nothing was sent: ${error.message}`)
       if (!retry && error?.requestId && UUID.test(error.requestId)) send.requestId = error.requestId
     }
     return { state: 'unsure' }

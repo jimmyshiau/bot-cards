@@ -134,11 +134,24 @@ own notes, answers sent from a card and messages from Slack do not count. When i
   message was the same as another one or is no longer among the newest 60 entries of the chat, and after a message with
   only a picture or a slash command.
 
+## When Orca's command line tool cannot be started
+
+The plugin asks Orca through the command line tool that comes with it. While Orca updates itself, that tool can be
+missing for a moment. The panel then says so in one line, keeps the last known bots on screen, dimmed and marked
+`not current`, and tries again by itself: after 1, 2, 4 and 8 seconds, then every 10 while the panel is open. An answer
+you press meanwhile is not sent, now or later, and the card says so.
+
+The tool is `bin\orca.exe` (`bin/orca` on a Mac) in the resources folder Orca names in `ORCA_APP_RESOURCES_PATH`. Without
+that the plugin looks in the folders around the program it runs in, then in the usual ones: `/Applications/Orca.app` on a
+Mac, `%LOCALAPPDATA%\Programs\orca` and `%ProgramFiles%\orca` on Windows. Last come the folders on `PATH`, on Windows only
+full paths with a drive letter. It never takes `Orca.exe` in the app's own folder, which is the app, and never looks in
+the current folder. If the line stays, `orca plugin logs jimmyshiau.bot-cards` shows where it looked, without your user name.
+
 ## Access
 
 Capabilities: `agent:read`, `workspace:read`, `workspace:write` (only to open a workspace you click), `settings:own` (its
 two switches).
-The worker is a Node process with your user account's access. It makes no network requests of its own, and runs
+The worker is a process with your user account's access. It makes no network requests of its own, and runs
 only these `orca` commands (all with `--json`):
 
 | Command | When |

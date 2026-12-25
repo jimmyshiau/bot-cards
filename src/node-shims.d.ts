@@ -11,15 +11,21 @@ declare const process: {
 }
 declare module 'node:fs' {
   export function existsSync(path: string): boolean
+  export function statSync(path: string): { size: number; isFile(): boolean }
   export function readdirSync(path: string): string[]
   export function readFileSync(path: string, encoding: 'utf8'): string
   export function readFileSync(path: string): { toString(encoding: 'base64'): string }
+  export function mkdirSync(path: string, options?: { recursive?: boolean }): void
+  export function writeFileSync(path: string, text: string): void
   export function mkdtempSync(prefix: string): string
   export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void
 }
 declare module 'node:path' {
   export function join(...parts: string[]): string
   export function dirname(path: string): string
+  type Paths = { join(...parts: string[]): string; dirname(path: string): string }
+  export const posix: Paths
+  export const win32: Paths
 }
 declare module 'node:os' {
   export function tmpdir(): string

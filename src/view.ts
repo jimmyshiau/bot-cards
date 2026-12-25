@@ -1,6 +1,19 @@
 // What the panel shows from a board and the person's choices. Pure, so filters and counts are testable.
 import { STATUSES, STATUS_RANK, type AskQuestion, type Board, type BotCard, type ChatCard, type ItemCard, type Pick, type Status } from './protocol'
 
+/** After the number of bots, while these are the last known ones. */
+export function oldNote({ old }: Board, now: number): string {
+  if (!old) return ''
+  const ago = timeAgo(old.since, now)
+  return ` · not current${ago && ago !== 'now' ? `, read ${ago} ago` : ''}`
+}
+
+/** A worker that restarted while Orca's tool cannot be started knows no bots; the ones on screen stay, as old ones. */
+export function keepBots(before: Board | null, now: Board): Board {
+  if (!now.old || now.bots.length || !before?.bots.length) return now
+  return { ...now, bots: before.bots, old: { since: before.old ? before.old.since : before.at } }
+}
+
 /** The board with the question of these items open, as if no message had come in since: someone is answering there. */
 export function keepOpen(board: Board, held: (item: ItemCard) => boolean): Board {
   const stronger = <T extends { status: Status }>(card: T, status: Status): T => (STATUS_RANK[status] > STATUS_RANK[card.status] ? { ...card, status } : card)

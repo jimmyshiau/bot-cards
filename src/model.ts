@@ -111,6 +111,7 @@ export type BoardInputs = {
   /** Chats a new message came into, as far as that is certain. */
   since?: Record<string, Since>
   errors: string[]
+  old?: { since: number | null }
 }
 
 /** Finished within this long reads as Done and keeps its card. */
@@ -641,5 +642,5 @@ export function buildBoard(inputs: BoardInputs): Board {
   })
   bots.sort(newest)
 
-  return { at: inputs.now, bots, errors: inputs.errors }
+  return { at: inputs.now, bots, errors: inputs.errors, ...(inputs.old ? { old: inputs.old } : {}) }
 }

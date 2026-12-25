@@ -106,6 +106,8 @@ export type Board = {
   bots: BotCard[]
   /** Sources that failed this round; the rest of the board is still current. */
   errors: string[]
+  /** Set while Orca's command line tool cannot be started: these are the last known bots, read at `since` (null: never). */
+  old?: { since: number | null }
 }
 
 /** `cpu` is percent of the whole machine, `memory` is bytes. `parts`: its chats and workers, most memory first. */

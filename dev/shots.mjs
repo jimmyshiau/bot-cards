@@ -1,5 +1,5 @@
 // Draws the panel in a headless Chrome with made-up data, checks clicks and keys, and saves PNGs.
-//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|parts|since|messages|messages2|wide|scrollbar|config]      CHROME=<path to a Chrome or Chromium binary>
+//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|parts|since|messages|messages2|lost|wide|scrollbar|config]      CHROME=<path to a Chrome or Chromium binary>
 // Needs Node 22.13 or newer. Development only; Orca never loads this file.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -25,7 +25,7 @@ const stub = (theme) => `<style>:root{${Object.entries(THEMES[theme]).map(([k, v
 const data=import('/dev/fixtures.ts');const start=Date.now();window.shift=0;
 window.orca={settings:{async get(){window.settingReads++;if(window.failSettings)throw new Error('down');return{...window.saved}},async set(k,v){if(window.failSave)throw new Error('refused');window.saved[k]=v;window.heard.forEach(f=>f({key:k}))},onDidChange(f){window.heard.push(f);return{dispose(){}}}},plugin:{on(){},async request(name,input){
   const m=await data;
-  if(name==='board.get'){const b=m.sampleBoard(start,window.messages);if(window.shift){b.bots.unshift({...b.bots[3],id:'new',name:'New bot'})}return b}
+  if(name==='board.get'){if(window.lost)return m.lostBoard(start,window.lost==='known');const b=m.sampleBoard(start,window.messages);if(window.shift){b.bots.unshift({...b.bots[3],id:'new',name:'New bot'})}return b}
   if(name==='ask.get'){const a=structuredClone(m.sampleAsks[input.uid]);return{...a,given:window.given[input.uid]??a.ask.questions.map(()=>null)}}
   if(name==='ask.answer'){window.answered.push(input);const v=await import('/src/view.ts');const qs=m.sampleAsks[input.uid].ask.questions;const said=v.saidBy(qs,input.picks);const g=window.given[input.uid]??=qs.map(()=>null);said.forEach((s,q)=>{if(s)g[q]={state:'sent',said:s}});return{result:'sent',given:structuredClone(g),canRetry:false}}
   if(name==='talk.get'){window.reads.push(input.session);if(window.failRead)throw new Error('down');return (await import('/src/talk.ts')).pickTalk(m.sampleTalk(input.session,window.more),()=>'客服小幫手')}
@@ -512,6 +512,27 @@ try {
     check('one question has no count', (await js(`document.querySelector('${ONE} .ask-count')`)) === null)
   }
 
+  if (part('lost')) {
+    const meta = () => text('.section .meta')
+    const cards = () => js(`document.querySelectorAll('#list .card').length`)
+    const lines = () => js(`(()=>{const e=document.querySelector('#errors');return e.hidden?'':e.textContent})()`)
+    for (const [width, theme] of [[320, 'light'], [400, 'dark'], [700, 'light']]) {
+      await show(width, theme, null)
+      const before = await cards()
+      await js(`window.lost='known'`)
+      await wait(3500)
+      check(`${width}px ${theme}: the last bots stay, marked as not current`, (await cards()) === before && before > 0 && (await meta()).endsWith('not current, read 3m ago') && (await js(`document.querySelector('#pulse').classList.contains('stale')`)), [before, await cards(), await meta()])
+      check(`${width}px ${theme}: one plain line`, /^⚠ Bot Cards cannot find Orca's command line tool\. [^·]+$/.test(await lines()) && (await js(`['#errors','.section','.section .meta'].every(s=>{const e=document.querySelector(s);return e.scrollWidth<=e.clientWidth+1&&e.getBoundingClientRect().right<=innerWidth})&&document.querySelector('.section .meta').getClientRects().length===1&&document.querySelector('.section').offsetHeight<30`)), await lines())
+      if (folder) await shoot(`lost-${width}-${theme}.png`)
+      await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 2, mobile: false })
+      await js(`window.lost='new'`)
+      await wait(3500)
+      check(`${width}px ${theme}: also when the worker restarted and knows none`, (await cards()) === before && (await meta()).includes('not current'), [await cards(), await meta()])
+      await js(`window.lost=null`)
+      await wait(3500)
+      check(`${width}px ${theme}: and it comes back by itself`, (await cards()) === before && !(await meta()).includes('not current') && (await lines()) === '' && !(await js(`document.querySelector('.old')`)), [await meta(), await lines()])
+    }
+  }
   if (part('since')) {
     const FOLD = (n) => `[data-key$="#${n}"].asked`
     const itemState = (n) => js(`(()=>{const f=document.querySelector('${FOLD(12)}'.replace('12','${n}'));const i=f?.closest('.item');return i&&[i.dataset.s,i.querySelector('.state').textContent,f.querySelector('.asked-why').textContent,!!i.querySelector('.ask')].join('|')})()`)

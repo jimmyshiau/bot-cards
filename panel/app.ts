@@ -31,8 +31,10 @@ import {
   STATUS_LABEL,
   countStatuses,
   initials,
+  keepBots,
   keepOpen,
   mergePrefs,
+  oldNote,
   summary,
   timeAgo,
   toggleFilter,
@@ -94,7 +96,7 @@ async function refresh(): Promise<void> {
   }
   pending = true
   try {
-    board = (await orca.plugin.request('board.get', {}, { timeoutMs: 30_000 })) as Board
+    board = keepBots(board, (await orca.plugin.request('board.get', {}, { timeoutMs: 30_000 })) as Board)
     lastOkAt = Date.now()
     render()
     showErrors(board.errors)
@@ -188,7 +190,7 @@ function fillUsage(): void {
 }
 
 function tickPulse(): void {
-  const stale = Date.now() - lastOkAt > STALE_MS
+  const stale = !!board?.old || Date.now() - lastOkAt > STALE_MS
   const pulse = $('pulse')
   const label = !lastOkAt ? 'Reading Orca' : stale ? 'Not updated recently' : 'Live'
   pulse.classList.toggle('stale', stale)
@@ -241,13 +243,18 @@ function render(own = false): void {
     draw(list, '<p class="empty">Reading Orca…</p>')
     return
   }
+  list.classList.toggle('old', !!shown.old)
+  if (shown.old && !shown.bots.length) {
+    draw(list, '<p class="empty">Waiting for Orca…</p>')
+    return
+  }
   if (!own && (busyWithQuestion() || selectingInTalk)) return updateTalks(shown)
   targets = new Map()
   const bots = visibleBots(shown, prefs)
   const chatCount = shown.bots.reduce((n, b) => n + b.chats.length, 0)
   draw(
     list,
-    section('Bots', `${shown.bots.length} bots · ${chatCount} open`) +
+    section('Bots', `${shown.bots.length} bots · ${chatCount} open${oldNote(shown, Date.now())}`) +
       (bots.map(({ bot, chats }) => botCard(bot, chats)).join('') || '<p class="empty">No bots match.</p>')
   )
   updateAsks(shown)

@@ -396,6 +396,10 @@ main {
   text-transform: none;
   font-weight: 400;
 }
+/* The last known bots, while Orca cannot be asked */
+.old .card {
+  opacity: 0.6;
+}
 .empty {
   margin: 0;
   padding: 6px 2px;

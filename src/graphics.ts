@@ -74,7 +74,7 @@ export function parseNvidia(text: string): Gpu[] {
 }
 
 /** A Windows variable in whatever case, when it is a plain folder on a lettered drive. */
-function folderOf(env: NodeJS.ProcessEnv, names: string[], fallback: string): string {
+export function folderOf(env: NodeJS.ProcessEnv, names: string[], fallback: string): string {
   for (const name of names) {
     const value = Object.entries(env).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1]
     if (value && /^[A-Za-z]:\\[^/:*?"<>|\u0000-\u001f]*$/.test(value)) return value
