@@ -108,16 +108,21 @@ export function sampleUsage(now: number): Usage {
   return usageOf(reading, ownersOf(sampleInputs(now)))
 }
 
-/** 14 minutes of a made-up computer with 24 GB, and a pause of two minutes when the panel was closed. */
-export function sampleMachine(now: number, cpu = 12, usedGb = 14.4, pressure: Pressure = 'normal', gpu: Partial<Gpu> | null = {}, cpuTemp: number | null = 51): Machine {
-  const graphics = { cpuTemp, gpu: gpu && { percent: 8, used: 0.7 * 1024 ** 3, total: null, temp: 45, shared: true, ...gpu } }
-  const use = graphics.gpu?.percent ?? null
+/** 14 minutes of a made-up computer with 24 GB, and a pause of two minutes when the panel was closed. `gpu`: one, or a list. */
+export function sampleMachine(now: number, cpu = 12, usedGb = 14.4, pressure: Pressure = 'normal', gpu: Partial<Gpu> | Array<Partial<Gpu>> | null = {}, cpuTemp: number | null = 51): Machine {
+  const gpus = (gpu === null ? [] : [gpu].flat()).map((of, index) => ({ index, name: 'Apple M4 Pro', percent: 8, used: 0.7 * 1024 ** 3, total: null, temp: 45, shared: true, ...of }))
+  const graphics = { cpuTemp, gpus, several: gpus.length > 1 }
+  const percents = (of: (use: number, index: number) => number) => {
+    const list: Array<number | null> = []
+    for (const { index, percent } of gpus) list[index] = percent === null ? null : of(percent, index)
+    return list.length ? { gpus: Array.from(list, (n) => n ?? null) } : {}
+  }
   const GB = 1024 ** 3
   const samples = Array.from({ length: 85 }, (_, i) => {
     const wave = Math.sin(i / 4) * 9 + Math.sin(i / 1.7) * 6
-    return { at: now - (84 - i) * 10_000, cpu: Math.min(99, 24 + wave + (i > 52 && i < 62 ? 45 : 0) + Math.max(0, cpu - 24) * (i / 84) ** 2), used: (13.2 + i / 90 + wave / 30 + (usedGb - 14.4) * (i / 84)) * GB, pressure: i > 66 ? pressure : ('normal' as const), swap: 2.1 * GB, ...(use === null ? {} : { gpu: Math.max(0, Math.min(99, 14 + Math.sin(Math.floor(i / 3)) * 10 + (use - 14) * (i / 84) ** 2)) }) }
+    return { at: now - (84 - i) * 10_000, cpu: Math.min(99, 24 + wave + (i > 52 && i < 62 ? 45 : 0) + Math.max(0, cpu - 24) * (i / 84) ** 2), used: (13.2 + i / 90 + wave / 30 + (usedGb - 14.4) * (i / 84)) * GB, pressure: i > 66 ? pressure : ('normal' as const), swap: 2.1 * GB, ...percents((use, n) => Math.max(0, Math.min(99, 14 + Math.sin(Math.floor(i / 3) + n * 2) * 10 + (use - 14) * (i / 84) ** 2))) }
   }).filter((_, i) => i < 26 || i > 38)
-  return { at: now, cores: 10, total: 24 * GB, samples: [...samples.slice(0, -1), { at: now, cpu, used: usedGb * GB, pressure, swap: 2.1 * GB, ...(use === null ? {} : { gpu: use }) }], graphics }
+  return { at: now, cores: 10, total: 24 * GB, samples: [...samples.slice(0, -1), { at: now, cpu, used: usedGb * GB, pressure, swap: 2.1 * GB, ...percents((use) => use) }], graphics }
 }
 
 const open = { block: null, state: 'open' as const, said: [], canRetry: false }
@@ -178,3 +183,14 @@ export function sampleTalk(session: string, extra = 0): unknown {
     ]
   }
 }
+
+/** Made-up graphics cards for a computer with `count` of them. */
+export const sampleGpus = (count: number): Array<Partial<Gpu>> =>
+  Array.from({ length: count }, (_, index) => ({
+    name: ['NVIDIA GeForce RTX 4090', 'NVIDIA RTX 6000 Ada Generation', 'Quadro RTX 8000', 'NVIDIA GeForce RTX 3060 Ti'][index % 4],
+    percent: [8, 76, 34, 97, 0, 52, 88, 100][index % 8],
+    used: [6.2, 40.1, 12.5, 7.9][index % 4] * 1024 ** 3,
+    total: [24, 48, 48, 8][index % 4] * 1024 ** 3,
+    temp: [45, 81, 58, 92, 33, 60, 71, 100][index % 8],
+    shared: false
+  }))

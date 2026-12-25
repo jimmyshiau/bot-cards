@@ -10,7 +10,7 @@ import { runProgram } from './run'
 const IOREG = '/usr/sbin/ioreg'
 const IOREG_ARGS = ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator']
 const OSASCRIPT = '/usr/bin/osascript'
-const NVIDIA_ARGS = ['--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu', '--format=csv,noheader,nounits']
+const NVIDIA_ARGS = ['--query-gpu=index,utilization.gpu,memory.used,memory.total,temperature.gpu,name', '--format=csv,noheader,nounits']
 /** Prints Windows' battery status: 128 is "no battery". */
 const BATTERY_ARGS = [
   '-NoLogo', '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command',
@@ -25,30 +25,43 @@ const HOLD_MS = 70_000
 const TRIES = 3
 const RETRY_MS = 10 * 60_000
 
-const busiest = (gpus: Gpu[]): Gpu | null => gpus.reduce<Gpu | null>((best, gpu) => (best && (best.percent ?? -1) >= (gpu.percent ?? -1) ? best : gpu), null)
+/** More than any one computer has; it bounds what is kept. */
+const MAX_GPUS = 16
+const NAME_LENGTH = 80
 
-/** The busiest GPU `ioreg` lists, with its own memory; null when none says anything. */
-export function parseIoreg(text: string): Gpu | null {
-  const gpus: Gpu[] = []
-  for (const line of text.split('\n')) {
-    if (!/^\s*"PerformanceStatistics" = \{/.test(line)) continue
-    const percent = Number(/"Device Utilization %"=(\d{1,3})\b/.exec(line)?.[1] ?? NaN)
-    const used = Number(/"In use system memory"=(\d{1,15})\b/.exec(line)?.[1] ?? NaN)
-    const gpu = { percent: percent <= 100 ? percent : null, used: used >= 0 ? used : null, total: null, temp: null, shared: true }
-    if (gpu.percent !== null || gpu.used !== null) gpus.push(gpu)
-  }
-  return busiest(gpus)
+/** A driver's name for its GPU as one line of plain text; null for none, or for a word like `[N/A]`. */
+function nameOf(raw: string | undefined): string | null {
+  const text = [...(raw ?? '').replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, NAME_LENGTH).join('').trim()
+  return !text || /^(\[.*\]|N\/A)$/i.test(text) ? null : text
 }
 
-/** The busiest GPU of `nvidia-smi`, all figures from that one; a cell like `[N/A]` leaves only its own figure out. */
-export function parseNvidia(text: string): Gpu | null {
+/** Every GPU `ioreg` lists that has a figure, each with its own memory. Its index is its place in the whole list. */
+export function parseIoreg(text: string): Gpu[] {
+  const gpus: Gpu[] = []
+  for (const [index, entry] of text.split(/^\+-o /m).slice(1, MAX_GPUS + 1).entries()) {
+    const stats = /^\s*"PerformanceStatistics" = \{.*/m.exec(entry)?.[0] ?? ''
+    const percent = Number(/"Device Utilization %"=(\d{1,3})\b/.exec(stats)?.[1] ?? NaN)
+    const used = Number(/"In use system memory"=(\d{1,15})\b/.exec(stats)?.[1] ?? NaN)
+    // Text, or on some Intel Macs the same text as data: <"…">.
+    const name = nameOf(/^\s*"model" = <?"(.*)">?\s*$/m.exec(entry)?.[1])
+    const gpu = { index, name, percent: percent <= 100 ? percent : null, used: used >= 0 ? used : null, total: null, temp: null, shared: true }
+    if (gpu.percent !== null || gpu.used !== null) gpus.push(gpu)
+  }
+  return gpus
+}
+
+/** Every GPU of `nvidia-smi` that has a figure; a cell like `[N/A]` leaves only its own figure out. */
+export function parseNvidia(text: string): Gpu[] {
   const gpus: Gpu[] = []
   for (const line of text.split('\n')) {
-    const cells = line.split(',').map((cell) => (/^\d{1,7}$/.test(cell.trim()) ? Number(cell) : null))
-    if (cells.length !== 4) continue
-    const [percent, used, total, temp] = cells
+    // The name is last, so a comma in it moves nothing.
+    const [index, percent, used, total, temp] = line.split(',', 5).map((cell) => (/^\d{1,7}$/.test(cell.trim()) ? Number(cell) : null))
+    const name = line.split(',').slice(5)
+    if (!name.length || index === null || index >= MAX_GPUS || gpus.some((gpu) => gpu.index === index)) continue
     const mib = (n: number | null) => (n === null ? null : n * 1024 ** 2)
     const gpu = {
+      index,
+      name: nameOf(name.join(',')),
       percent: percent !== null && percent <= 100 ? percent : null,
       used: mib(used),
       total: total ? mib(total) : null,
@@ -57,7 +70,7 @@ export function parseNvidia(text: string): Gpu | null {
     }
     if (gpu.percent !== null || gpu.used !== null || gpu.temp !== null) gpus.push(gpu)
   }
-  return busiest(gpus)
+  return gpus.sort((a, b) => a.index - b.index)
 }
 
 /** A Windows variable in whatever case, when it is a plain folder on a lettered drive. */
@@ -90,6 +103,21 @@ function reader<T>(read: () => Promise<T | null>, now: () => number) {
   }
 }
 
+/** A reader of GPUs that holds each one by itself, so one that stops answering takes no other with it. */
+function gpuReader(read: () => Promise<Gpu[]>, now: () => number) {
+  const seen = new Map<number, { gpu: Gpu; at: number }>()
+  const { refresh } = reader(async () => {
+    const found = await read()
+    for (const gpu of found) seen.set(gpu.index, { gpu, at: now() })
+    return found.length ? found : null
+  }, now)
+  return {
+    refresh,
+    latest: (): Gpu[] => [...seen.values()].filter(({ at }) => now() - at <= HOLD_MS).map(({ gpu }) => gpu).sort((a, b) => a.index - b.index),
+    several: () => seen.size > 1
+  }
+}
+
 export type GraphicsDeps = {
   platform?: string
   /** The CPU's name, which says which sensors a Mac has. */
@@ -103,7 +131,7 @@ export type GraphicsDeps = {
 export function createGraphics({ platform = process.platform, model = cpus()[0]?.model, env = process.env, exists = existsSync, exec = runProgram, now = Date.now }: GraphicsDeps = {}) {
   if (platform === 'darwin') {
     const keys = smcKeysFor(model)
-    const gpu = reader(async () => parseIoreg(await exec(IOREG, IOREG_ARGS, { timeout: 2_000 })), now)
+    const gpu = gpuReader(async () => parseIoreg(await exec(IOREG, IOREG_ARGS, { timeout: 2_000 })), now)
     const temps = keys && reader(async () => parseMacTemps(await exec(OSASCRIPT, ['-l', 'JavaScript', '-e', MAC_TEMP_SCRIPT, JSON.stringify(smcKeyList(keys))], { timeout: 2_000 }), keys), now)
     return {
       refresh(): void {
@@ -112,9 +140,12 @@ export function createGraphics({ platform = process.platform, model = cpus()[0]?
       },
       latest(): Graphics {
         const temp = temps?.latest()
-        const known = gpu.latest() ?? { percent: null, used: null, total: null, temp: null, shared: true }
         const hot = temp?.gpu ?? null
-        return { cpuTemp: temp?.cpu ?? null, gpu: known.percent === null && known.used === null && hot === null ? null : { ...known, temp: hot } }
+        const several = gpu.several()
+        let gpus = gpu.latest()
+        // The sensors do not say which of several GPUs they belong to.
+        if (hot !== null && !several) gpus = [{ ...(gpus[0] ?? { index: 0, name: null, percent: null, used: null, total: null, shared: true }), temp: hot }]
+        return { cpuTemp: temp?.cpu ?? null, gpus, several }
       }
     }
   }
@@ -125,14 +156,16 @@ export function createGraphics({ platform = process.platform, model = cpus()[0]?
     const own: Record<string, string> = { ProgramFiles: programs }
     for (const [key, value] of Object.entries(env)) if (value !== undefined && key.toUpperCase() !== 'PROGRAMFILES') own[key] = value
     let battery: boolean | null = null
-    const nvidia = reader(async () => {
+    const nvidia = gpuReader(async () => {
       const smi = [`${system32}\\nvidia-smi.exe`, `${programs}\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe`].find(exists)
-      if (!smi) return null
+      if (!smi) return []
       // Asking would wake a laptop's sleeping GPU. Known once, it does not change while the worker runs.
       battery ??= (await exec(`${system32}\\WindowsPowerShell\\v1.0\\powershell.exe`, BATTERY_ARGS, { timeout: 15_000, env: own })).trim() !== NO_BATTERY
-      return battery ? null : parseNvidia(await exec(smi, NVIDIA_ARGS, { timeout: 5_000, env: own }))
+      if (battery) return []
+      // With one GPU lost it can end with an error and still have printed the others.
+      return parseNvidia(await exec(smi, NVIDIA_ARGS, { timeout: 5_000, env: own }).catch((error) => String(error?.stdout ?? '')))
     }, now)
-    return { refresh: () => void nvidia.refresh(), latest: (): Graphics => ({ cpuTemp: null, gpu: nvidia.latest() }) }
+    return { refresh: () => void nvidia.refresh(), latest: (): Graphics => ({ cpuTemp: null, gpus: nvidia.latest(), several: nvidia.several() }) }
   }
-  return { refresh() {}, latest: (): Graphics => ({ cpuTemp: null, gpu: null }) }
+  return { refresh() {}, latest: (): Graphics => ({ cpuTemp: null, gpus: [], several: false }) }
 }

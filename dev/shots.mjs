@@ -1,5 +1,5 @@
 // Draws the panel in a headless Chrome with made-up data, checks clicks and keys, and saves PNGs.
-//   node dev/shots.mjs [out-folder] [--only=panel|machine|usage|answer|answers|messages|messages2|wide|scrollbar|config]      CHROME=<path to a Chrome or Chromium binary>
+//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|messages|messages2|wide|scrollbar|config]      CHROME=<path to a Chrome or Chromium binary>
 // Needs Node 22.13 or newer. Development only; Orca never loads this file.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -50,33 +50,51 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const base = `http://127.0.0.1:${server.address().port}/panel/index.html`
 
 const profile = mkdtempSync(join(tmpdir(), 'bot-cards-shots-'))
-const browser = spawn(chrome, ['--headless', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', ...(only === 'scrollbar' ? [] : ['--hide-scrollbars']), 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
-const endpoint = await new Promise((resolve, reject) => {
-  let log = ''
-  browser.on('error', reject)
-  browser.on('exit', () => reject(new Error(`Chrome stopped: ${log}`)))
-  browser.stderr.on('data', (d) => {
-    log += d
-    const m = /ws:\/\/\S+/.exec(log)
-    if (m) resolve(m[0])
-  })
-})
-const pages = await (await fetch(`http://${new URL(endpoint).host}/json`)).json()
-const ws = new WebSocket(pages.find((p) => p.type === 'page').webSocketDebuggerUrl)
-await new Promise((resolve) => (ws.onopen = resolve))
+// Chrome is driven through a pipe: when this script ends in whatever way, even killed, the pipe closes and Chrome quits.
+const browser = spawn(chrome, ['--headless', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--no-first-run', ...(only === 'scrollbar' ? [] : ['--hide-scrollbars']), 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
+const removeProfile = () => rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+const stopNow = (why) => {
+  console.log(`FAIL ${why}`)
+  browser.kill('SIGKILL')
+  // Its helpers may still write for a moment.
+  setTimeout(() => {
+    try {
+      removeProfile()
+    } finally {
+      process.exit(1)
+    }
+  }, 500)
+}
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => stopNow(`stopped by ${signal}`))
+browser.on('error', (error) => stopNow(`Chrome did not start: ${error.message}`))
+const onExit = () => stopNow('Chrome stopped')
+browser.on('exit', onExit)
+setTimeout(() => stopNow('not done after 5 minutes'), 5 * 60_000).unref()
+const [, , , toChrome, fromChrome] = browser.stdio
+toChrome.on('error', () => {})
 let seq = 0
 const waiting = new Map()
 const problems = []
-ws.onmessage = ({ data }) => {
-  const m = JSON.parse(data)
-  if (m.id) waiting.get(m.id)?.(m)
-  else if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text)
+const heard = (m) => {
+  if (m.id) {
+    waiting.get(m.id)?.(m)
+    waiting.delete(m.id)
+  } else if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text)
 }
+let partial = []
+fromChrome.on('data', (chunk) => {
+  for (let end; (end = chunk.indexOf(0)) >= 0; chunk = chunk.subarray(end + 1)) {
+    heard(JSON.parse(Buffer.concat([...partial, chunk.subarray(0, end)]).toString()))
+    partial = []
+  }
+  partial.push(chunk)
+})
+let sessionId
 const cdp = (method, params = {}) =>
   new Promise((resolve, reject) => {
     const id = ++seq
     waiting.set(id, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)))
-    ws.send(JSON.stringify({ id, method, params }))
+    toChrome.write(`${JSON.stringify({ id, method, params, sessionId })}\0`)
   })
 const js = async (expression) => {
   const r = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
@@ -111,19 +129,31 @@ const check = (name, ok, got) => {
   if (!ok) failures.push(name)
 }
 
+/** Until the new page has its bots and, unless they are hidden, its computer cards; however busy the computer is. */
+async function drawn() {
+  for (let i = 0; i < 100; i++) {
+    const ready = await js(`!window.leaving&&!!document.querySelector('.card')&&(document.getElementById('gauges').hidden||document.querySelectorAll('.gauge').length>2)`).catch(() => false)
+    if (ready) break
+    await wait(100)
+  }
+  await settle()
+}
+
 async function show(width, theme, prefs) {
   await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 2, mobile: false })
+  await js('window.leaving=true')
   await cdp('Page.navigate', { url: `${base}?theme=${theme}` })
-  await settle()
+  await drawn()
   await js(prefs ? `localStorage.setItem('bot-cards.prefs.v1', ${JSON.stringify(JSON.stringify(prefs))})` : 'localStorage.clear()')
+  await js('window.leaving=true')
   await cdp('Page.reload')
-  await settle()
+  await drawn()
   const wide = await js(`[...document.querySelectorAll('*')].filter(e=>e.getBoundingClientRect().right>innerWidth+0.5).map(e=>e.className).slice(0,3)`)
   check(`${width}px ${theme}: nothing runs past the edge`, wide.length === 0, wide)
 }
 
 async function shoot(name, selector) {
-  // As tall as the whole list, so one picture shows everything; with a selector, only its bot card.
+  // As tall as the whole list, so one picture shows everything; with a selector, only that part.
   const height = await js(`document.querySelector('header').offsetHeight + document.getElementById('list').scrollHeight`)
   const width = await js('innerWidth')
   await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false })
@@ -138,6 +168,8 @@ async function shoot(name, selector) {
 }
 
 try {
+  const { targetInfos } = await cdp('Target.getTargets')
+  sessionId = (await cdp('Target.attachToTarget', { targetId: targetInfos.find((t) => t.type === 'page').targetId, flatten: true })).sessionId
   await cdp('Page.enable')
   await cdp('Runtime.enable')
   if (part('panel')) {
@@ -205,9 +237,10 @@ try {
     }
     await show(380, 'dark', null)
     const words = () => js(`document.getElementById('gauges').innerText.split(/\\s*\\n\\s*/).join('|')`)
-    check('CPU, memory and GPU of the computer', (await words()) === 'CPU|12%|10 cores · 51 °C|Memory|60%|14.4 / 24 GB|GPU|8%|0.7 GB · 45 °C', await words())
+    check('CPU, memory and GPU of the computer', (await words()) === 'CPU|12%|10 cores · 51 °C|Memory|60%|14.4 / 24 GB|GPU|M4 Pro|8%|0.7 GB · 45 °C', await words())
     check('the GPU card says that its memory is the computer’s', (await js(`document.querySelector('.gauge:last-child').title`)).includes("part of this computer's memory"))
     check('the line has a gap', await js(`document.querySelector('.gauge:last-child .gauge-line').getAttribute('d').split('M').length===3`))
+    check('its tooltip has the full name', (await js(`document.querySelector('.gauge:last-child').title`)).startsWith('GPU of this computer (Apple M4 Pro): 8%, OK'), await js(`document.querySelector('.gauge:last-child').title`))
     const button = () => js(`(()=>{const b=document.getElementById('gauges-toggle');return[b.title,b.getAttribute('aria-label'),b.getAttribute('aria-pressed'),document.getElementById('gauges').offsetHeight>0].join('|')})()`)
     const top = () => js(`document.getElementById('list').getBoundingClientRect().top`)
     check('the button says what it does', (await button()) === 'Hide computer usage|Hide computer usage|true|true', await button())
@@ -226,7 +259,7 @@ try {
     await wait(10_500)
     check('a new reading changes the level', await js(`[...document.querySelectorAll('.gauge')].map(e=>e.querySelector('.gauge-now').textContent+e.dataset.level).join()`) === '91%strained,92%busy,8%ok', await words())
     // Computers that give less: only what is there, no dash and no empty place.
-    const drawn = (...args) =>
+    const drawSparse = (...args) =>
       js(`(async()=>{const{createGauges}=await import('/panel/machine.ts');const{sampleMachine}=await import('/dev/fixtures.ts');
         document.getElementById('sparse')?.remove();const s=document.createElement('section');s.className='gauges';s.id='sparse';document.querySelector('.top').append(s);
         createGauges(s)(sampleMachine(Date.now(),12,14.4,'normal',...${JSON.stringify(args)}));
@@ -235,23 +268,73 @@ try {
     const nvidia = { used: 6.2 * 1024 ** 3, total: 24 * 1024 ** 3, shared: false }
     const sparse = [
       [[null, null], `${rest}|svg 2`],
-      [[{ temp: null }, null], `${rest}|GPU|8%|0.7 GB|svg 3`],
-      [[{ used: null }, null], `${rest}|GPU|8%|45 °C|svg 3`],
-      [[{ percent: null }, null], `${rest}|GPU|0.7 GB · 45 °C|svg 2`],
-      [[{ percent: null, used: null }, null], `${rest}|GPU|45 °C|svg 2`],
-      [[nvidia, null], `${rest}|GPU|8%|6.2 / 24 GB · 45 °C|svg 3`]
+      [[{ name: null }, null], `${rest}|GPU|8%|0.7 GB · 45 °C|svg 3`],
+      [[{ temp: null }, null], `${rest}|GPU|M4 Pro|8%|0.7 GB|svg 3`],
+      [[{ used: null }, null], `${rest}|GPU|M4 Pro|8%|45 °C|svg 3`],
+      [[{ percent: null }, null], `${rest}|GPU|M4 Pro|0.7 GB · 45 °C|svg 2`],
+      [[{ percent: null, used: null }, null], `${rest}|GPU|M4 Pro|45 °C|svg 2`],
+      [[nvidia, null], `${rest}|GPU|M4 Pro|8%|6.2 / 24 GB · 45 °C|svg 3`]
     ]
     for (const [args, want] of sparse) {
-      const got = await drawn(...args)
+      const got = await drawSparse(...args)
       check(`only what is read: ${want.slice(rest.length + 1)}`, got === want, got)
     }
     check('an NVIDIA card has memory of its own', !(await js(`document.querySelector('#sparse .gauge:last-child').title`)).includes('part of'))
     for (const width of [320, 700]) {
       await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 2, mobile: false })
-      await drawn({ ...nvidia, percent: 100, temp: 100, used: 23.9 * 1024 ** 3 }, 100)
+      await drawSparse({ ...nvidia, percent: 100, temp: 100, used: 23.9 * 1024 ** 3 }, 100)
       const fits = await js(`[...document.querySelectorAll('#sparse .gauge')].every(e=>{const r=e.getBoundingClientRect();return[...e.querySelectorAll('span')].every(c=>c.getBoundingClientRect().right<=r.right-5)&&e.querySelector('.gauge-value').getBoundingClientRect().bottom<=e.querySelector('svg').getBoundingClientRect().top+1})`)
       check(`${width}px: the longest figures are not cut`, fits)
     }
+
+  }
+  if (part('gpus')) {
+    // Several GPUs, in the panel's own place. Cards per row, the first row with CPU and Memory.
+    const several = (gpus) =>
+      js(`(async()=>{const{createGauges}=await import('/panel/machine.ts');const{sampleMachine,sampleGpus}=await import('/dev/fixtures.ts');
+        document.getElementById('sparse')?.remove();let s=document.getElementById('gauges');if(!window.drawSeveral){const n=s.cloneNode(false);s.replaceWith(n);s=n;window.drawSeveral=createGauges(s)}
+        const wanted=${JSON.stringify(gpus)};const list=typeof wanted==='number'?sampleGpus(wanted):sampleGpus(8).map((g,index)=>({...g,index,...wanted[index]})).filter(g=>wanted[g.index]);
+        const m=sampleMachine(Date.now(),12,14.4,'normal',list);m.graphics.several=typeof wanted!=='number'||wanted>1;window.drawSeveral(m);
+        const cards=[...s.children].map(e=>{const r=e.getBoundingClientRect();return{top:Math.round(r.top),width:r.width,right:r.right,title:e.querySelector('.gauge-title').textContent,name:e.querySelector('.gauge-name').textContent,now:e.querySelector('.gauge-now').textContent,line:e.querySelector('.gauge-line').getAttribute('d'),
+          cut:[...e.querySelectorAll('.gauge-value,.gauge-value span,.gauge-label,.gauge-name')].some(c=>c.getBoundingClientRect().right>r.right-5)||e.querySelector('.gauge-value').getBoundingClientRect().bottom>e.querySelector('svg').getBoundingClientRect().top+1}});
+        const rows=[...new Set(cards.map(c=>c.top))].map(t=>cards.filter(c=>c.top===t));
+        return{rows:rows.map(r=>r.length).join('+'),even:rows.every(r=>r.every(c=>Math.abs(c.width-r[0].width)<1)&&Math.abs(r.at(-1).right-rows[0].at(-1).right)<1),cut:cards.some(c=>c.cut),cards:cards.slice(2),past:document.documentElement.scrollWidth>innerWidth}})()`)
+    const ROWS = {
+      320: { 1: '2+1', 2: '2+2', 3: '2+2+1', 4: '2+2+2', 8: '2+2+2+2+2' },
+      400: { 1: '2+1', 2: '2+2', 3: '2+2+1', 4: '2+2+2', 8: '2+2+2+2+2' },
+      700: { 1: '3', 2: '4', 3: '2+3', 4: '2+4', 5: '2+3+2', 6: '2+3+3', 7: '2+4+3', 8: '2+4+4' }
+    }
+    for (const theme of folder ? ['light', 'dark'] : ['dark']) {
+      for (const width of [320, 400, 700]) {
+        await show(width, theme, null)
+        for (const [count, rows] of Object.entries(ROWS[width])) {
+          const got = await several(Number(count))
+          const titles = got.cards.map((c) => c.title).join()
+          check(`${width}px ${theme}: ${count} GPU${count > 1 ? 's' : ''} in rows of ${rows}, even, nothing cut`, got.rows === rows && got.even && !got.cut && !got.past && titles === (count === '1' ? 'GPU' : Array.from({ length: count }, (_, i) => `GPU ${i + 1}`).join()), got)
+          if (folder) await shoot(`gpus-${count}-${width}-${theme}.png`, '#gauges')
+        }
+      }
+    }
+    await show(380, 'dark', null)
+    const calm = await several([{ percent: 5 }, { percent: 90 }, { percent: 20 }])
+    await js(`window.kept=[...document.querySelectorAll('.gauge')]`)
+    const moved = await several([{ percent: 95 }, { percent: 3 }, { percent: 20 }])
+    const names = (got) => got.cards.map((c) => `${c.title} ${c.name}`).join('|')
+    check('cards stay in place when the load moves', names(calm) === names(moved) && names(calm) === 'GPU 1 RTX 4090|GPU 2 RTX 6000 Ada Generation|GPU 3 Quadro RTX 8000' && moved.cards.map((c) => c.now).join() === '95%,3%,20%', [names(calm), names(moved)])
+    check('each has a chart of its own', new Set(moved.cards.map((c) => c.line)).size === 3)
+    const less = await several([{ percent: 95 }, null, { percent: 20 }])
+    check('one that stops answering takes only its own card', less.cards.map((c) => `${c.title} ${c.now}`).join('|') === 'GPU 1 95%|GPU 3 20%' && less.cards[1].line === moved.cards[2].line && (await js(`[...document.querySelectorAll('.gauge')].map(e=>window.kept.indexOf(e)).join()`)) === '0,1,2,4', less.cards)
+    const back = await several([{ percent: 95 }, { percent: 3 }, { percent: 20 }])
+    check('and comes back to its place', names(back) === names(moved), names(back))
+    const nasty = '<img src=x onerror="window.hacked=1"> NVIDIA ' + 'Very Long Name '.repeat(5)
+    for (const width of [320, 700]) {
+      await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 2, mobile: false })
+      const long = await several([{ name: nasty, percent: 100, temp: 100, used: 23.9 * 1024 ** 3, total: 24 * 1024 ** 3 }, { name: null }])
+      check(`${width}px: a long name is cut and moves nothing, and is only text`, !long.cut && !long.past && long.even && long.cards[0].name.startsWith('<img') && (await js(`(()=>{const n=document.querySelectorAll('.gauge-name')[2];return n.scrollWidth>n.clientWidth&&!document.querySelector('.gauge img')&&!window.hacked&&n.closest('.gauge').title.includes('Very Long Name')&&n.closest('.gauge').querySelector('.gauge-label').offsetHeight<20})()`)), long)
+    }
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 380, height: 900, deviceScaleFactor: 2, mobile: false })
+    await several(2)
+    await shoot('gpus-380-dark.png', '#gauges')
   }
 
   if (part('config')) {
@@ -480,11 +563,11 @@ try {
   }
   check('no errors in the page', problems.length === 0, problems)
 } finally {
-  browser.removeAllListeners('exit')
+  browser.off('exit', onExit)
   const gone = new Promise((resolve) => browser.once('exit', resolve))
   browser.kill()
   await gone
   server.close()
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  removeProfile()
 }
 process.exit(failures.length ? 1 : 0)

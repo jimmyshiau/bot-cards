@@ -249,29 +249,34 @@ button {
   opacity: 0.45;
 }
 /* This computer: up to three cards */
+/* Each row is filled: `--row` cards, and the rest of the last one shares its width */
 .gauges {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
-}
-.gauge:nth-child(3) {
-  grid-column: 1 / -1;
+  --row: 2;
 }
 @media (min-width: 680px) {
-  .gauges:has(.gauge:nth-child(3):not([hidden])) {
-    grid-template-columns: 1fr 1fr 1fr;
+  .gauges[data-gpus='1'] {
+    --row: 3;
   }
-  .gauge:nth-child(3) {
-    grid-column: auto;
+  .gauges[data-gpus='2'],
+  .gauges .gauge:nth-child(n + 3) {
+    --row: 4;
+  }
+  /* 3 + 2, 3 + 3 and 3 + 3 + 3 rather than a last row of one or two */
+  .gauges:is([data-gpus='1'], [data-gpus='5'], [data-gpus='6'], [data-gpus='9']) .gauge:nth-child(n + 3) {
+    --row: 3;
   }
 }
-.gauges .gauge[hidden],
 .gauge[data-plain] .gauge-now,
 .gauge[data-plain] svg {
   display: none;
 }
 .gauge {
+  /* A pixel less than its share, so that rounding never breaks the row */
+  flex: 1 1 calc((100% - (var(--row) - 1) * 6px) / var(--row) - 1px);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -286,6 +291,18 @@ button {
   font-size: 11px;
   color: var(--muted);
   white-space: nowrap;
+}
+.gauge-label {
+  display: flex;
+  column-gap: 7px;
+}
+.gauge-title {
+  flex: none;
+}
+.gauge-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .gauge-info {
   white-space: pre;

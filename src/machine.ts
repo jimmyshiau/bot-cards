@@ -85,17 +85,27 @@ export function memoryFigure(machine: Machine | null): Figure {
   }
 }
 
-/** Null when the computer gives no GPU figure at all: then there is no GPU card. */
-export function gpuFigure(machine: Machine | null): Figure | null {
-  const gpu = machine?.graphics?.gpu
-  if (!gpu) return null
-  const { percent, used, total, shared } = gpu
-  return {
+/** Without the maker's words, for the card: "NVIDIA GeForce RTX 4090" is "RTX 4090". */
+export function shortName(name: string | null): string {
+  const rest = (name ?? '').split(' ').filter((word) => !/^(nvidia|geforce|apple)$/i.test(word))
+  return rest.join(' ') || (name ?? '')
+}
+
+export type GpuFigure = Figure & { index: number; label: string; name: string | null; temp: number | null }
+
+/** One for each GPU that gives a figure, by index; none, no GPU card. Numbered only where there are several. */
+export function gpuFigures(machine: Machine | null): GpuFigure[] {
+  const { gpus = [], several = false } = machine?.graphics ?? {}
+  return gpus.map(({ index, name, percent, used, total, temp, shared }) => ({
+    index,
+    label: several ? `GPU ${index + 1}` : 'GPU',
+    name,
+    temp,
     text: percent === null ? '' : `${Math.round(percent)}%`,
     level: percent === null ? null : levelOf(percent, 'gpu'),
     size: used === null ? '' : gbOf(used, total),
     more: shared && used !== null ? ["GPU memory is part of this computer's memory and is already in the Memory card"] : []
-  }
+  }))
 }
 
 /** Null when it is not known. */
@@ -109,8 +119,9 @@ type Point = { at: number; percent: number }
 /**
  * The last 15 minutes as SVG paths, 0 to 100 percent: the line and the area under it, one path per level, cut
  * where the line crosses a limit. Nothing is drawn across a gap. `dot` is the newest reading.
+ * `gpu`: whose line, for 'gpu'.
  */
-export function lineParts(machine: Machine, value: Charted, width: number, height: number): { line: Paths; area: Paths; dot: string } {
+export function lineParts(machine: Machine, value: Charted, width: number, height: number, gpu = 0): { line: Paths; area: Paths; dot: string } {
   const empty = (): Paths => ({ ok: '', busy: '', strained: '', critical: '' })
   const [line, area] = [empty(), empty()]
   const round = (n: number) => Math.round(n * 10) / 10
@@ -137,7 +148,7 @@ export function lineParts(machine: Machine, value: Charted, width: number, heigh
     part = []
   }
   for (const sample of machine.samples) {
-    const raw = sample[value] ?? null
+    const raw = (value === 'gpu' ? sample.gpus?.[gpu] : sample[value]) ?? null
     if (raw === null || (last && sample.at - last.at > GAP_MS)) close()
     if (raw === null) continue
     const point = { at: sample.at, percent: value !== 'used' ? raw : machine.total ? (raw / machine.total) * 100 : 0 }

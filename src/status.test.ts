@@ -17,7 +17,7 @@ test('text, tone and tooltip', () => {
 
 test('GPU and temperatures change nothing in the status bar', () => {
   const plain = machine({ pressure: 'normal', swap: 3.52 * GB })
-  const hot = { ...machine({ pressure: 'normal', swap: 3.52 * GB, gpu: 99 }), graphics: { cpuTemp: 104, gpu: { percent: 99, used: GB, total: GB, temp: 104, shared: false } } }
+  const hot = { ...machine({ pressure: 'normal', swap: 3.52 * GB, gpus: [99] }), graphics: { cpuTemp: 104, gpus: [{ index: 0, name: 'X', percent: 99, used: GB, total: GB, temp: 104, shared: false }], several: false } }
   assert.deepEqual(statusItem(hot), statusItem(plain))
 })
 

@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { createComputer } from './computer'
-import { cpuFigure, cpuTimes, gpuFigure, levelOf, lineParts, machineCpu, memoryFigure, SPAN_MS, temperature } from './machine'
+import { cpuFigure, cpuTimes, gpuFigures, levelOf, lineParts, machineCpu, memoryFigure, shortName, SPAN_MS, temperature } from './machine'
 import type { Memory } from './memory'
 import type { Machine, MachineSample } from './protocol'
 
@@ -244,15 +244,32 @@ test('levels, from the limits as shown', () => {
 })
 
 test('GPU and temperature figures: only what is known, colored like the others', () => {
-  const gpu = { percent: 8, used: 0.7 * GB, total: null, temp: 45, shared: true }
-  const now = (part: object | null) => ({ ...machine([{ at: 1, cpu: 1, used: 1 }]), graphics: { cpuTemp: null, gpu: part && { ...gpu, ...part } } })
-  const figure = gpuFigure(now({}))!
-  assert.deepEqual([figure.text, figure.level, figure.size, figure.more.length], ['8%', 'ok', '0.7 GB', 1])
-  assert.deepEqual(gpuFigure(now({ percent: 97, used: 6.2 * GB, total: 23.99 * GB, shared: false })), { text: '97%', level: 'critical', size: '6.2 / 24 GB', more: [] })
-  assert.deepEqual(gpuFigure(now({ percent: null, used: null })), { text: '', level: null, size: '', more: [] })
-  assert.deepEqual([gpuFigure(now(null)), gpuFigure(null), gpuFigure(machine([{ at: 1, cpu: 1, used: 1 }]))], [null, null, null])
+  const gpu = { index: 0, name: 'Apple M4 Pro', percent: 8, used: 0.7 * GB, total: null, temp: 45, shared: true }
+  const now = (parts: object[], several = parts.length > 1) => ({ ...machine([{ at: 1, cpu: 1, used: 1 }]), graphics: { cpuTemp: null, gpus: parts.map((part) => ({ ...gpu, ...part })), several } })
+  const [figure] = gpuFigures(now([{}]))
+  assert.deepEqual([figure.label, figure.name, figure.text, figure.level, figure.size, figure.temp, figure.more.length], ['GPU', 'Apple M4 Pro', '8%', 'ok', '0.7 GB', 45, 1])
+  const [own] = gpuFigures(now([{ percent: 97, used: 6.2 * GB, total: 23.99 * GB, shared: false }]))
+  assert.deepEqual([own.text, own.level, own.size, own.more], ['97%', 'critical', '6.2 / 24 GB', []])
+  const [hot] = gpuFigures(now([{ percent: null, used: null }]))
+  assert.deepEqual([hot.text, hot.level, hot.size, hot.more], ['', null, '', []])
+  const labels = (parts: object[], several?: boolean) => gpuFigures(now(parts, several)).map((f) => f.label)
+  assert.deepEqual([labels([{}, { index: 1 }]), labels([{ index: 1 }], true), labels([{ index: 1 }])], [['GPU 1', 'GPU 2'], ['GPU 2'], ['GPU']])
+  assert.deepEqual([gpuFigures(now([])), gpuFigures(null), gpuFigures(machine([{ at: 1, cpu: 1, used: 1 }]))], [[], [], []])
   assert.deepEqual([79, 80, 90, 100].map((c) => temperature(c)!.level), ['ok', 'busy', 'strained', 'critical'])
   assert.deepEqual([temperature(51), temperature(null), temperature(undefined)], [{ text: '51 °C', level: 'ok' }, null, null])
+})
+
+test('the card drops only the maker’s words from a name', () => {
+  const names = { 'NVIDIA GeForce RTX 4090': 'RTX 4090', 'Apple M4 Pro': 'M4 Pro', 'Quadro RTX 8000': 'Quadro RTX 8000', 'NVIDIA RTX 6000 Ada Generation': 'RTX 6000 Ada Generation', 'AMD Radeon Pro 5500M': 'AMD Radeon Pro 5500M', NVIDIA: 'NVIDIA', Applesauce: 'Applesauce' }
+  assert.deepEqual(Object.keys(names).map(shortName), Object.values(names))
+  assert.equal(shortName(null), '')
+})
+
+test('each GPU has its own line, by index', () => {
+  const m = machine([{ at: 0, cpu: 1, used: 1, gpus: [0, null, 100] }, { at: 10_000, cpu: 1, used: 1, gpus: [0, 50, 100] }, { at: 20_000, cpu: 1, used: 1 }])
+  const line = (gpu: number) => Object.entries(lineParts(m, 'gpu', 100, 28, gpu).line).filter(([, d]) => d).map(([level, d]) => `${level} ${d.split('L').length}`)
+  assert.deepEqual([line(0), line(1), line(2), line(3)], [['ok 2'], ['ok 2'], ['critical 2'], []])
+  assert.equal(lineParts(m, 'gpu', 100, 28).line.ok, lineParts(m, 'gpu', 100, 28, 0).line.ok)
 })
 
 test('cores, and memory in GB', () => {

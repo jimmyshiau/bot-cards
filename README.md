@@ -22,20 +22,23 @@ their levels, colors and look, how a Mac's memory is counted, how the GPU is rea
   Colors give the level, and the tooltip names it: OK, Busy (CPU and GPU from 70%, memory from 75%), Strained
   (85%, 88%) and Critical (95%). On a Mac, memory is counted as Activity Monitor does, and its level follows the kernel's memory
   pressure: Strained on warning, Critical on critical, and Busy from 90% used.
-  The CPU card also has the CPU's temperature, and the GPU card the GPU's memory and temperature. A temperature is Busy
+  The CPU card also has the CPU's temperature, and the GPU card the GPU's model, memory and temperature. A temperature is Busy
   from 80 °C, Strained from 90 and Critical from 100. What a computer does not give is left out, down to the whole GPU
   card. On a Mac, GPU memory is part of the computer's memory and is already in the Memory card.
+  With several GPUs each has a card of its own, `GPU 1`, `GPU 2` and so on, always in the driver's order; one that stops
+  answering takes only its own card with it. The tooltip has the full model name.
 
-  | | CPU temperature | GPU use, memory and temperature |
+  | | CPU temperature | GPU model, use, memory and temperature |
   |---|---|---|
-  | Mac | chips M1 to M6, A18 Pro and Intel | yes; temperature for the same chips |
-  | Windows | no: its sensor needs administrator rights | NVIDIA, on a computer without a battery; the busiest GPU |
+  | Mac | chips M1 to M6, A18 Pro and Intel | yes; temperature for the same chips, and only with one GPU, because the sensors do not say whose it is |
+  | Windows | no: its sensor needs administrator rights | NVIDIA, on a computer without a battery |
   | Linux | no | no |
 
   The button beside the gear hides and shows them, and the choice is remembered; it stops nothing. The lines are kept in
   memory only. Unlike the figures on the bot cards, these are the whole computer's.
   ![Each level, made-up data](docs/levels-380-dark.png)
   ![The same in light](docs/levels-380-light.png)
+  ![Two GPUs, made-up data](docs/gpus-380-dark.png)
 
 - **CPU and memory in the status bar**, if you turn it on: as in `CPU 19% · RAM 69%`, yellow when either is Busy or
   Strained, red when Critical, with the details in the tooltip. Pressing it, or the command "Bot Cards: Open", opens the
@@ -137,9 +140,9 @@ these arguments. CPU and memory never wait for them.
 
 | Program | For |
 |---|---|
-| `/usr/sbin/ioreg -r -d 1 -w 0 -c IOAccelerator` | a Mac's GPU use and memory |
+| `/usr/sbin/ioreg -r -d 1 -w 0 -c IOAccelerator` | a Mac's GPUs: model, use and memory |
 | `/usr/bin/osascript -l JavaScript -e <script> <keys>` | a Mac's temperatures: the fixed script in [src/mac-temperature.ts](src/mac-temperature.ts), which only reads sensors |
-| `C:\Windows\System32\nvidia-smi.exe --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits` (older drivers: `C:\Program Files\NVIDIA Corporation\NVSMI\`) | an NVIDIA GPU on Windows |
+| `C:\Windows\System32\nvidia-smi.exe --query-gpu=index,utilization.gpu,memory.used,memory.total,temperature.gpu,name --format=csv,noheader,nounits` (older drivers: `C:\Program Files\NVIDIA Corporation\NVSMI\`) | NVIDIA GPUs on Windows |
 | `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, printing `SystemInformation.PowerStatus.BatteryChargeStatus` | once, and only where `nvidia-smi.exe` is: with a battery the GPU is not asked, because that would wake a laptop's sleeping GPU |
 
 To stop all of this, turn off *Background monitoring*. Then these figures are read only while a panel is open with its

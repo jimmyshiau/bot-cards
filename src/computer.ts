@@ -62,12 +62,16 @@ export function createComputer({
     const at = now()
     const { used = null, total = machine.total, ...mac } = memory ?? {}
     const known = graphics?.latest()
-    const percent = known?.gpu?.percent ?? null
+    const gpus: Array<number | null> = []
+    for (const { index, percent } of known?.gpus ?? []) {
+      while (gpus.length < index) gpus.push(null)
+      gpus[index] = percent
+    }
     machine = {
       at,
       cores: cores().length,
       total,
-      samples: keepRecent([...machine.samples, { at, cpu, used, ...mac, ...(percent === null ? {} : { gpu: percent }) }], at),
+      samples: keepRecent([...machine.samples, { at, cpu, used, ...mac, ...(gpus.some((percent) => percent !== null) ? { gpus } : {}) }], at),
       ...(known ? { graphics: known } : {})
     }
     onRead()

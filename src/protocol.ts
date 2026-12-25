@@ -117,15 +117,19 @@ export type Pressure = 'normal' | 'warning' | 'critical'
 
 /**
  * One reading of the whole computer: `cpu` in percent of all cores, `used` memory in bytes; null when not read.
- * Only a Mac has `pressure` and `swap` (bytes used). `gpu` in percent, where it was read.
+ * Only a Mac has `pressure` and `swap` (bytes used). `gpus`: the percent of
+ * each GPU at its index, where it was read.
  */
-export type MachineSample = { at: number; cpu: number | null; used: number | null; pressure?: Pressure; swap?: number; gpu?: number }
+export type MachineSample = { at: number; cpu: number | null; used: number | null; pressure?: Pressure; swap?: number; gpus?: Array<number | null> }
 
-/** One GPU; null for what it does not say. Memory in bytes; `shared`: it is part of the computer's memory. */
-export type Gpu = { percent: number | null; used: number | null; total: number | null; temp: number | null; shared: boolean }
+/**
+ * One GPU; null for what it does not say. `index`: its fixed place among the computer's GPUs, from 0. `name`: plain text
+ * from the driver. Memory in bytes; `shared`: it is part of the computer's memory.
+ */
+export type Gpu = { index: number; name: string | null; percent: number | null; used: number | null; total: number | null; temp: number | null; shared: boolean }
 
-/** Temperatures in °C. */
-export type Graphics = { cpuTemp: number | null; gpu: Gpu | null }
+/** Temperatures in °C. GPUs by index; `several`: more than one was seen, even if only one answers now. */
+export type Graphics = { cpuTemp: number | null; gpus: Gpu[]; several: boolean }
 
 /** The last 15 minutes, oldest first. `at`: the newest reading; `total`: all memory, in bytes. */
 export type Machine = { at: number; cores: number; total: number | null; samples: MachineSample[]; graphics?: Graphics }
