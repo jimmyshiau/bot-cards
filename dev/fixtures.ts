@@ -1,11 +1,14 @@
 // Made-up bots, chats, items and workers for the browser preview. Nothing here is real.
-import { buildBoard, type RawAgent, type RawChat, type RawItem, type RawWorker } from '../src/model'
-import type { AskView, Board } from '../src/protocol'
+import { buildBoard, ownersOf, type BoardInputs, type RawAgent, type RawChat, type RawItem, type RawWorker } from '../src/model'
+import { usageOf } from '../src/usage'
+import type { AskView, Board, Usage } from '../src/protocol'
 
 const uidOf = (n: number) => `0a1b2c3d-0000-4000-8000-${String(n).padStart(12, '0')}`
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
-export function sampleBoard(now: number): Board {
+export const sampleBoard = (now: number): Board => buildBoard(sampleInputs(now))
+
+function sampleInputs(now: number): BoardInputs {
   const ago = (min: number) => now - min * 60_000
   const chat = (n: number, title: string, min: number, lastSaid: string | null, extra: Partial<RawChat> = {}): RawChat => ({
     id: id(n), title, lastActivityAt: ago(min), lastSaid, ...extra
@@ -29,7 +32,7 @@ export function sampleBoard(now: number): Board {
   })
   const quiet = ['Backup keeper', 'Calendar', 'Changelog', 'Design review', 'Inbox', 'Invoices', 'Library', 'Metrics', 'Newsletter', 'Research', 'Translations', '會議記錄']
 
-  return buildBoard({
+  return {
     now,
     bots: ['Harbor', '客服小幫手', 'Release', 'Tidy', ...quiet].map((name) => ({ id: name, name, paused: name === 'Invoices' })),
     chatsByBot: {
@@ -86,7 +89,23 @@ export function sampleBoard(now: number): Board {
     ],
     outcomes: {},
     errors: []
-  })
+  }
+}
+
+/** A made-up `orca diagnostics memory`: a machine with 10 cores. */
+export function sampleUsage(now: number): Usage {
+  const chat = (n: number, cpu: number, mb: number) => ({ agentSessionId: id(n), cpu, memory: mb * 1024 * 1024 })
+  const reading = {
+    host: { cpuCoreCount: 10 },
+    worktrees: [
+      { worktreeId: 'folder:Harbor', chats: [chat(1, 21, 236), chat(2, 0, 164)], sessions: [{ sessionId: 'pty-1', cpu: 1, memory: 38 * 1024 * 1024 }] },
+      { worktreeId: 'r::/w/cart-rounding', chats: [chat(50, 96, 1130)], sessions: [] },
+      { worktreeId: 'folder:客服小幫手', chats: [chat(10, 1, 171), chat(11, 2, 182)], sessions: [] },
+      { worktreeId: 'r::/w/checkout', chats: [chat(51, 74, 402), chat(52, 4, 219)], sessions: [] },
+      { worktreeId: 'folder:Release', chats: [chat(20, 0.4, 158)], sessions: [] }
+    ]
+  }
+  return usageOf(reading, ownersOf(sampleInputs(now)))
 }
 
 const open = { block: null, state: 'open' as const, said: [], canRetry: false }

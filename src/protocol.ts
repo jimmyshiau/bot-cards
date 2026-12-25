@@ -106,6 +106,12 @@ export type Board = {
   errors: string[]
 }
 
+/** `cpu` is percent of the whole machine, `memory` is bytes. `parts`: its chats and workers, most memory first. */
+export type BotUsage = { cpu: number; memory: number; parts: Array<{ name: string; cpu: number; memory: number }> }
+
+/** By bot id; only bots with something running. */
+export type Usage = Record<string, BotUsage>
+
 export type AskQuestion = {
   prompt: string
   options: Array<{ label: string; detail: string }>

@@ -68,6 +68,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     return getBoard() as any
   })
 
+  orca.panels.handle('usage.get', () => reader.readUsage() as any)
+
   orca.panels.handle('avatar.get', (input) => botAvatar(String((input as any)?.name ?? '')) as any)
 
   orca.panels.handle('ask.get', (input) => answers.get(input as any) as any)

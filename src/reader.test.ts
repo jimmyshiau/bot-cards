@@ -132,6 +132,35 @@ test('a follow-up task gets its own title at once, not a minute later', async ()
   assert.deepEqual(item.workers.map((w) => w.title), ['Then the coupons'])
 })
 
+test('figures are read once at a time, shared for a few seconds, and a failed read is tried again', async () => {
+  const o = fakeOrca()
+  const r = reader(o)
+  await assert.rejects(r.readUsage())
+  await r.read()
+  const run = o.run
+  const reading = { host: { cpuCoreCount: 4 }, worktrees: [{ worktreeId: 'folder:0', chats: [{ agentSessionId: id(1), cpu: 40, memory: 5 }], sessions: [] }] }
+  let reads = 0
+  let down = false
+  o.run = async (args) => {
+    if (args[0] !== 'diagnostics') return run(args)
+    assert.ok(isAllowed(args))
+    reads++
+    if (down) throw new Error('down')
+    return reading
+  }
+  const [a, b] = await Promise.all([r.readUsage(), r.readUsage()])
+  assert.deepEqual([a['Bot 1'].cpu, a === b, reads], [10, true, 1])
+  await r.readUsage()
+  assert.equal(reads, 1)
+  o.now += 10_000
+  down = true
+  await assert.rejects(r.readUsage())
+  assert.equal((await r.read()).bots.length, 16)
+  down = false
+  await r.readUsage()
+  assert.equal(reads, 3)
+})
+
 test('a failing source keeps its last answer and is named once', async () => {
   const o = fakeOrca()
   const r = reader(o)

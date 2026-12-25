@@ -193,6 +193,10 @@ type Ctx = {
   workspaceById: Map<string, RawWorkspace>
   workspaceByPath: Map<string, RawWorkspace>
   botByChat: Map<string, RawBot>
+  botByFolder: Map<string, RawBot>
+  /** Workers, and those no longer listed: by Dispatch, and the newest of each session. */
+  byDispatch: Map<string, RawWorker>
+  bySession: Map<string, RawWorker>
 }
 
 function workspaceOf(ctx: Ctx, worktreeId: string | null | undefined): RawWorkspace | undefined {
@@ -268,6 +272,10 @@ function sameWorker(ctx: Ctx, workers: RawWorker[]): (dispatchId: string) => str
   return (dispatchId) => find(`dispatch:${dispatchId}`)
 }
 
+/** The agent keeps the title of its first task, so it cannot stand in for a follow-up's. */
+const titleOf = (w: RawWorker, agent: RawAgent | undefined, max: number): string =>
+  clean(w.title, max) ?? (w.followUpOf ? 'Follow-up task' : clean(agent?.title, max)) ?? 'Worker'
+
 /** `current`: this is its agent's newest Dispatch, so what the agent does now is about it. */
 function viewWorker(ctx: Ctx, w: RawWorker, current: boolean): WorkerView {
   const found = agentOfWorker(ctx, w)
@@ -275,8 +283,7 @@ function viewWorker(ctx: Ctx, w: RawWorker, current: boolean): WorkerView {
   const ws = workspaceOf(ctx, w.worktreeId ?? found?.worktreeId)
   const card = (status: Status, word: string, at: number | null): WorkerCard => ({
     id: w.dispatchId,
-    // The agent keeps the title of its first task, so it cannot stand in for a follow-up's.
-    title: clean(w.title, 160) ?? (w.followUpOf ? 'Follow-up task' : clean(found?.title, 160)) ?? 'Worker',
+    title: titleOf(w, found, 160),
     workspace: workspaceName(ws, w.worktreeId, found?.workspace),
     status,
     word,
@@ -302,12 +309,8 @@ function viewWorker(ctx: Ctx, w: RawWorker, current: boolean): WorkerView {
 }
 
 /** Follows who started whom up to a bot's chat. */
-function chatThatStarted(
-  ctx: Ctx,
-  worker: RawWorker,
-  byDispatch: Map<string, RawWorker>,
-  bySession: Map<string, RawWorker>
-): string | null {
+function chatThatStarted(ctx: Ctx, worker: RawWorker): string | null {
+  const { byDispatch, bySession } = ctx
   const seen = new Set<string>()
   let w: RawWorker | undefined = worker
   while (w && !seen.has(w.dispatchId)) {
@@ -390,7 +393,7 @@ function whyOf(own: { status: Status; why: string }, status: Status, items: Item
   return worker ? `Worker: ${worker.word.toLowerCase()}` : own.why
 }
 
-export function buildBoard(inputs: BoardInputs): Board {
+function indexOf(inputs: BoardInputs): Ctx {
   const agentBySession = new Map<string, RawAgent>()
   const agentByPane = new Map<string, RawAgent>()
   for (const a of inputs.agents) {
@@ -428,7 +431,43 @@ export function buildBoard(inputs: BoardInputs): Board {
       if (bot) botByChat.set(a.orcaSessionId, bot)
     }
   }
-  const ctx: Ctx = { inputs, agentBySession, agentByPane, workspaceById, workspaceByPath, botByChat }
+
+  const byDispatch = new Map<string, RawWorker>()
+  const bySession = new Map<string, RawWorker>()
+  for (const w of [...inputs.workers, ...(inputs.lineage ?? [])]) {
+    if (!byDispatch.has(w.dispatchId)) byDispatch.set(w.dispatchId, w)
+    const session = w.assigneeSessionId ?? sessionIdOfPane(w.assigneePaneKey)
+    if (session && !bySession.has(session)) bySession.set(session, w)
+  }
+  return { inputs, agentBySession, agentByPane, workspaceById, workspaceByPath, botByChat, botByFolder, byDispatch, bySession }
+}
+
+/** Which bot each session and home folder belongs to, by bot id. */
+export type Owners = { sessions: Map<string, { bot: string; name: string }>; folders: Map<string, string> }
+
+export function ownersOf(inputs: BoardInputs): Owners {
+  const ctx = indexOf(inputs)
+  const sessions: Owners['sessions'] = new Map()
+  const chats = new Map(Object.values(inputs.chatsByBot).flat().map((c) => [c.id, c]))
+  for (const [id, bot] of ctx.botByChat) {
+    const chat = chats.get(id)
+    sessions.set(id, { bot: bot.id, name: chat?.home ? 'Home' : (clean(chat?.title, 60) ?? 'New chat') })
+  }
+  const botByItem = new Map(inputs.bots.flatMap((bot) => (inputs.itemsByBot[bot.name] ?? []).map((item) => [item.uid, bot] as const)))
+  // The newest task first: it names the worker, and says whose it is when several bots gave it one.
+  for (const w of [...ctx.byDispatch.values()].sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))) {
+    const session = sessionOf(ctx, w)
+    if (!session || sessions.has(session)) continue
+    const chat = chatThatStarted(ctx, w)
+    const bot = chat ? ctx.botByChat.get(chat) : w.originItemUid ? botByItem.get(w.originItemUid) : undefined
+    if (bot) sessions.set(session, { bot: bot.id, name: titleOf(w, agentOfWorker(ctx, w), 60) })
+  }
+  return { sessions, folders: new Map([...ctx.botByFolder].map(([folder, bot]) => [folder, bot.id])) }
+}
+
+export function buildBoard(inputs: BoardInputs): Board {
+  const ctx = indexOf(inputs)
+  const { agentBySession, botByChat, byDispatch } = ctx
 
   // Items, by the workers they link and by their own id.
   type Item = { key: string; raw: RawItem; placed: Placed }
@@ -458,13 +497,6 @@ export function buildBoard(inputs: BoardInputs): Board {
 
   // Every worker has one card, about its newest task, in one place: its item, else the chat it came from.
   // With neither it is not drawn.
-  const byDispatch = new Map<string, RawWorker>()
-  const bySession = new Map<string, RawWorker>()
-  for (const w of [...inputs.workers, ...(inputs.lineage ?? [])]) {
-    if (!byDispatch.has(w.dispatchId)) byDispatch.set(w.dispatchId, w)
-    const session = w.assigneeSessionId ?? sessionIdOfPane(w.assigneePaneKey)
-    if (session && !bySession.has(session)) bySession.set(session, w)
-  }
   const placedByChat = new Map<string, Placed>()
   const workerOf = sameWorker(ctx, [...byDispatch.values()])
   const tasksOf = new Map<string, RawWorker[]>()
@@ -488,7 +520,7 @@ export function buildBoard(inputs: BoardInputs): Board {
     if (agent) seenAgents.add(agent)
     const view = viewWorker(ctx, w, current)
     const item = firstOf(tasks, itemOf)
-    const chatId = item ? null : firstOf(tasks, (t) => chatThatStarted(ctx, t, byDispatch, bySession))
+    const chatId = item ? null : firstOf(tasks, (t) => chatThatStarted(ctx, t))
     if (item) place(item.placed, view)
     if (chatId) {
       const placed = placedByChat.get(chatId) ?? nothing()

@@ -4,6 +4,7 @@ import { createAskCard, moved, type AskCard } from './ask'
 import { createTalkBox, type TalkBox } from './talk'
 import { createReply, type Memory } from '../src/reply'
 import { dueToRead, type TalkRead } from '../src/talk'
+import { usageText, usageTip } from '../src/usage'
 import { STATUSES } from '../src/protocol'
 import type {
   AnswerRequest,
@@ -19,6 +20,7 @@ import type {
   Status,
   TalkInfo,
   TalkView,
+  Usage,
   WorkerCard
 } from '../src/protocol'
 import {
@@ -92,6 +94,7 @@ async function refresh(): Promise<void> {
     render()
     showErrors(board.errors)
     loadAvatars(board)
+    void loadUsage()
   } catch (e: any) {
     showErrors([`Board: ${e?.message ?? e}`])
   } finally {
@@ -115,6 +118,38 @@ function loadAvatars(b: Board): void {
       },
       () => avatarsAsked.delete(name)
     )
+  }
+}
+
+const USAGE_MS = 10_000
+const USAGE_KEPT_MS = 30_000
+let usage: { at: number; value: Usage } | null = null
+let usageAskedAt = 0
+let usagePending = false
+
+/** Every 10 seconds while the panel is visible. A failed read only leaves the last figures to run out. */
+async function loadUsage(): Promise<void> {
+  if (document.hidden || !board || usagePending || Date.now() - usageAskedAt < USAGE_MS - 200) return
+  usagePending = true
+  usageAskedAt = Date.now()
+  try {
+    usage = { value: (await orca.plugin.request('usage.get', {}, { timeoutMs: 20_000 })) as Usage, at: Date.now() }
+  } catch {
+    // Shown again when a read works.
+  } finally {
+    usagePending = false
+    fillUsage()
+  }
+}
+
+/** Written into the cards in place, so new figures never redraw the list. */
+function fillUsage(): void {
+  const now = usage && Date.now() - usage.at < USAGE_KEPT_MS ? usage.value : {}
+  for (const el of list.querySelectorAll<HTMLElement>('[data-usage]')) {
+    const of = now[el.dataset.usage!]
+    const [text, tip] = of ? [usageText(of), usageTip(of)] : ['', '']
+    if (el.textContent !== text) el.textContent = text
+    if (el.title !== tip) el.title = tip
   }
 }
 
@@ -146,6 +181,7 @@ function draw(el: HTMLElement, html: string): void {
   if (el === list) {
     placeAsks()
     putBack!()
+    fillUsage()
     moved()
     // A question card is the same element before and after, text box and all.
     if (active?.isConnected) active.focus({ preventScroll: true })
@@ -207,6 +243,7 @@ function opener(key: string, open: OpenRequest | null, cls: string, title: strin
 
 function cardHead(opts: {
   key: string
+  id: string
   name: string
   paused?: boolean
   status: Status
@@ -223,7 +260,7 @@ function cardHead(opts: {
     `<span class="avatar"${color} aria-hidden="true">${face}</span>` +
     `<span class="body"><span class="line1"><span class="name${opts.paused ? ' paused' : ''}">${esc(opts.name)}</span>` +
     `${dot(opts.status)}${state(opts.status, STATUS_LABEL[opts.status])}${when(opts.at)}</span>` +
-    `<span class="line2"><span class="sum">${esc(opts.summary)}</span>` +
+    `<span class="line2"><span class="sum">${esc(opts.summary)}</span><span class="usage" data-usage="${esc(opts.id)}"></span>` +
     `${opts.foldable ? `<span class="chev${open ? ' open' : ''}" aria-hidden="true">▶</span>` : ''}</span></span>`
   return opts.foldable
     ? `<button class="card-head" data-key="${esc(opts.key)}" data-act="fold" aria-expanded="${open}">${inner}</button>`
@@ -234,6 +271,7 @@ function botCard(bot: BotCard, chats: VisibleChat[]): string {
   const key = `bot:${bot.id}`
   const head = cardHead({
     key,
+    id: bot.id,
     name: bot.name,
     paused: bot.paused,
     status: bot.status,
@@ -434,7 +472,11 @@ function updateAsks(b: Board): void {
 for (const type of ['pointermove', 'pointerdown', 'keydown', 'input']) {
   list.addEventListener(type, () => (touchedAt = Date.now()), { passive: true })
 }
-document.addEventListener('visibilitychange', () => document.hidden && undoAll())
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return undoAll()
+  fillUsage()
+  void loadUsage()
+})
 window.addEventListener('pagehide', undoAll)
 window.addEventListener('resize', () => asks.forEach(({ card }) => card.fit()))
 
@@ -538,7 +580,9 @@ $('chips').addEventListener('click', (event) => {
 orca.plugin.on('board.changed', () => void refresh())
 setInterval(() => {
   tickPulse()
+  fillUsage()
   if (!document.hidden && !pending) void refresh()
 }, POLL_MS)
+setInterval(() => void loadUsage(), USAGE_MS)
 render()
 void refresh()

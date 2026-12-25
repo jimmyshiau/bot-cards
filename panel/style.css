@@ -323,6 +323,14 @@ button.row:hover {
 .sum {
   flex: 1;
 }
+.usage {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.usage:empty {
+  display: none;
+}
 .chev {
   flex: none;
   width: 10px;

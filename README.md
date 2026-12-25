@@ -17,6 +17,10 @@ answered on the card, and how an agent's messages are shown, follow [Fleet Flow]
   no filter on, everything shows. The first open has all but Idle and Failed on. The choice and folded cards are remembered.
 - **Bots**, newest chat activity first. A chat takes the strongest status among itself, its items and its
   workers: Needs you, Working, Failed, Done, Waiting, Idle.
+- **CPU and memory** of a bot are at the right of its second line: its chats, the terminals in its home folder and
+  the workers it started, with everything those run. CPU is the share of the whole machine. The tooltip lists each
+  chat and worker. A worker that runs in a terminal outside the bot's home is not included: Orca does not say whose
+  terminal it is.
 - **Items** keep their own status word. Every open item shows, also when its chat is closed; one without a chat
   sits under Home. A waiting one shows what it waits for, one that needs you shows the
   question.
@@ -74,6 +78,7 @@ only these `orca` commands (all with `--json`):
 | `orchestration dispatch-show --task <id>` | once per worker and state, at most 16 a refresh |
 | `orchestration task-list --run <id>` | when a worker on screen has no title yet |
 | `agent read <session> --limit 60` | reads an agent's messages: only for a card whose arrow you opened, as described above |
+| `diagnostics memory` | every 10 s while the panel is visible |
 | `bot list` | once a minute |
 | `bot chats --bot <name> --all` | per bot, every 30 s or when one of its chats changes state |
 | `bot item list --bot <name> --limit 100 [--cursor <c>]` | per bot, every 20 s or when one of its chats changes state |

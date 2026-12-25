@@ -4,6 +4,8 @@
 import type { RunOrca } from './cli'
 import {
   buildBoard,
+  ownersOf,
+  type BoardInputs,
   isSettled,
   type Outcome,
   type RawAgent,
@@ -13,13 +15,15 @@ import {
   type RawWorker,
   type RawWorkspace
 } from './model'
-import type { Board } from './protocol'
+import type { Board, Usage } from './protocol'
+import { usageOf } from './usage'
 
 const BOTS_TTL = 60_000
 const CHATS_TTL = 30_000
 const ITEMS_TTL = 20_000
 const KEPT_WORKERS_TTL = 60_000
 const RETRY_MS = 60_000
+const USAGE_TTL = 9_000
 /** Old copies refreshed in one round; a bot never read, or whose chats just changed, does not wait. */
 export const OLD_READS_PER_ROUND = 6
 export const LOOKUPS_PER_ROUND = 16
@@ -94,6 +98,9 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
   const titlesAskedAt = new Map<string, number>()
   const lineage = new Map<string, RawWorker>()
   const outcomes: Record<string, Outcome> = {}
+  /** What the newest board was built from. */
+  let known: BoardInputs | null = null
+  let usage: Cached<Promise<Usage>> | null = null
 
   async function readBots(now: number, errors: Set<string>): Promise<RawBot[]> {
     if (bots && now - bots.at < BOTS_TTL) return bots.value
@@ -319,7 +326,7 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
     ])
     await readBotData(botList.map((b) => b.name).filter((n) => !n.startsWith('-')), now, errors)
     const pick = <T>(cache: Map<string, Cached<T>>) => Object.fromEntries([...cache].map(([name, entry]) => [name, entry.value]))
-    return buildBoard({
+    known = {
       now,
       bots: botList,
       chatsByBot: pick(chats),
@@ -330,11 +337,26 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
       lineage: [...lineage.values()].reverse(),
       outcomes,
       errors: [...errors]
-    })
+    }
+    return buildBoard(known)
+  }
+
+  /** What each bot uses now. One reading at a time, shared by every open panel. */
+  function readUsage(): Promise<Usage> {
+    if (!known) return Promise.reject(new Error('no board yet'))
+    if (usage && clock() - usage.at < USAGE_TTL) return usage.value
+    const value = run(['diagnostics', 'memory']).then((reading) => usageOf(reading, ownersOf(known!)))
+    const entry = (usage = { at: Infinity, value })
+    value.then(
+      () => (entry.at = clock()),
+      () => (usage = null)
+    )
+    return value
   }
 
   return {
     read,
+    readUsage,
     outcomes,
     hasBot: (name: string) => !!bots?.value.some((b) => b.name === name),
     botOfItem(uid: string): string | null {

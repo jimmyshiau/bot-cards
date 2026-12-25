@@ -1,5 +1,5 @@
 // Draws the panel in a headless Chrome with made-up data, checks clicks and keys, and saves PNGs.
-//   node dev/shots.mjs [out-folder] [--only=panel|answer|answers|messages|messages2|wide|scrollbar]      CHROME=<path to a Chrome or Chromium binary>
+//   node dev/shots.mjs [out-folder] [--only=panel|usage|answer|answers|messages|messages2|wide|scrollbar]      CHROME=<path to a Chrome or Chromium binary>
 // Needs Node 22.13 or newer. Development only; Orca never loads this file.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -21,7 +21,7 @@ const THEMES = {
   light: { background: '#ffffff', foreground: '#0a0a0a', card: '#ffffff', 'muted-foreground': '#737373', accent: '#f5f5f5', border: '#e5e5e5', ring: '#a1a1a1', destructive: '#e40014' }
 }
 const stub = (theme) => `<style>:root{${Object.entries(THEMES[theme]).map(([k, v]) => `--orca-${k}:${v}`).join(';')}}</style>
-<script>document.documentElement.className='${theme}';window.opened=[];window.answered=[];window.reads=[];window.more=0;window.failRead=false;window.beat=()=>{};
+<script>document.documentElement.className='${theme}';window.opened=[];window.answered=[];window.reads=[];window.more=0;window.failRead=false;window.usageReads=0;window.failUsage=false;window.beat=()=>{};
 const data=import('/dev/fixtures.ts');const start=Date.now();window.shift=0;
 window.orca={plugin:{on(){},async request(name,input){
   const m=await data;
@@ -29,6 +29,7 @@ window.orca={plugin:{on(){},async request(name,input){
   if(name==='ask.get')return structuredClone(m.sampleAsks[input.uid]);
   if(name==='ask.answer'){window.answered.push(input);return{result:'sent',said:['(sent)']}}
   if(name==='talk.get'){window.reads.push(input.session);if(window.failRead)throw new Error('down');return (await import('/src/talk.ts')).pickTalk(m.sampleTalk(input.session,window.more),()=>'客服小幫手')}
+  if(name==='usage.get'){window.usageReads++;if(window.failUsage)throw new Error('down');return m.sampleUsage(start)}
   if(name==='open'){window.opened.push(input);return{ok:true}}
   const hue=[...input.name].reduce((n,c)=>n+c.codePointAt(0)*7,0)%360;
   return{src:null,color:'hsl('+hue+' 35% 32%)'}}}}</script>`
@@ -144,6 +145,10 @@ try {
     const chips = await js(`[...document.querySelectorAll('.chip')].map(e=>e.offsetTop)`)
     check('six filters in two rows', chips.length === 6 && new Set(chips).size === 2, chips)
     check('a chat shown only for its waiting items is quiet', await js(`(()=>{const c=[...document.querySelectorAll('.card')].find(e=>e.textContent.includes('Newsletter'));const n=c.querySelector('.note');return !!c.querySelector('.row.quiet')&&!c.querySelector('.preview')&&c.querySelectorAll('.item').length===2&&n.offsetHeight<=32&&n.title.endsWith('starts then.')})()`))
+    const uses = () => js(`[...document.querySelectorAll('.usage')].map(e=>e.textContent)`)
+    check('each bot shows what it uses, and one with nothing running shows nothing', (await uses()).join('|') === 'CPU 12% · 1.5 GB|CPU 8% · 974 MB||CPU <1% · 158 MB|', await uses())
+    check('its tooltip lists the parts, most memory first', (await js(`document.querySelector('.usage').title`)).split('\n').map((l) => l.split(':')[0]).join('|') === 'Fix the rounding and add a test per currency|Home|Photo upload is slow on older phones|Terminal', await js(`document.querySelector('.usage').title`))
+    check('a long summary is cut before the figures, the status and the arrow', await js(`(()=>{const c=document.querySelector('.card'),s=c.querySelector('.sum'),old=s.textContent;s.textContent='9 chats · 3 needs you · 2 working · 1 failed · 2 done';const r=e=>c.querySelector(e).getBoundingClientRect();const ok=s.scrollWidth>s.clientWidth&&r('.usage').right<=r('.chev').left&&r('.chev').right<=r('.card-head').right&&c.querySelector('.usage').scrollWidth<=c.querySelector('.usage').offsetWidth;s.textContent=old;return ok})()`))
     await shoot('panel-380-dark.png')
 
     await js(`document.querySelector('.card-head').focus()`)
@@ -169,6 +174,23 @@ try {
   const MANY = '.item:has([data-ask$="e12"])'
   const sent = () => js('window.answered.length')
   const phase = (card) => js(`document.querySelector('${card} .ask').dataset.phase`)
+  if (part('usage')) {
+    await show(380, 'dark', null)
+    const shown = () => js(`document.querySelector('.usage').textContent`)
+    const hide = (on) => js(`Object.defineProperty(document,'hidden',{value:${on},configurable:true});document.dispatchEvent(new Event('visibilitychange'))`)
+    const first = await js('window.usageReads')
+    await hide(true)
+    await wait(11_000)
+    check('a hidden panel reads no figures', first === 1 && (await js('window.usageReads')) === 1, await js('window.usageReads'))
+    await js('window.failUsage=true')
+    await hide(false)
+    await wait(12_000)
+    check('it reads again every 10 seconds once visible', (await js('window.usageReads')) >= 2 && (await js('window.usageReads')) <= 3, await js('window.usageReads'))
+    check('a failed read keeps the last figures', (await shown()) !== '')
+    await wait(12_000)
+    check('and hides them after 30 seconds, with the cards still there', (await shown()) === '' && (await js(`document.querySelectorAll('.card').length`)) === 5, await shown())
+  }
+
   if (part('answer')) {
     await show(380, 'dark', null)
     await click(`${ONE} .ask-q`)
