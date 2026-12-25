@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "bot-cards",
   "name": "Bot Cards",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "One card per bot, with the work items and workers that belong to each of its chats drawn inside it.",
   "icon": "media/logo.png",
   "author": {
@@ -35,6 +35,22 @@
         "title": "Bot Cards: Open"
       }
     ],
+    "settings": [
+      {
+        "key": "backgroundMonitoring",
+        "title": "Background monitoring",
+        "description": "Records CPU, memory and GPU all the time, so the charts are complete when you open the panel. Off, they are read only while the panel shows them.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "statusBarItem",
+        "title": "Status bar item",
+        "description": "Shows CPU and RAM in Orca's status bar. Needs background monitoring.",
+        "type": "boolean",
+        "default": false
+      }
+    ],
     "statusBarItems": [
       {
         "id": "computer",
@@ -64,6 +80,9 @@
     },
     {
       "kind": "workspace:write"
+    },
+    {
+      "kind": "settings:own"
     }
   ]
 }

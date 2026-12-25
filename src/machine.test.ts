@@ -75,7 +75,7 @@ test('the first number takes a second, later ones cover the time since the last'
   assert.equal(cpuFigure(await read()).text, '50%')
   assert.equal(f.waits.length, 1)
   // A second open panel, or one between two readings, is no extra reading.
-  f.pass(9_000)
+  f.pass(7_000)
   assert.equal((await read()).samples.length, 2)
 })
 
@@ -106,7 +106,7 @@ test('it records with no panel, and the first open gets the history at once', as
   assert.deepEqual([f.waits.length, f.timers], [1, 1])
 })
 
-test('hiding the cards stops it, showing them goes on with one timer', async () => {
+test('switched off it stops, switched on it goes on with one timer', async () => {
   const { f, later, computer, read } = fake()
   computer.start()
   await settled()
@@ -119,11 +119,24 @@ test('hiding the cards stops it, showing them goes on with one timer', async () 
   const again = await read()
   assert.equal(again.samples.length, 2)
   assert.equal(lineParts(again, 'cpu', 100, 28).line.ok.split('M').length - 1, 2)
-  // Hidden and shown again within seconds: no extra reading.
+  // Off and on again within seconds: no extra reading.
   computer.stop()
   f.pass(3_000)
   computer.start()
   assert.equal((await read()).samples.length, 2)
+})
+
+test('without the recording, each ask of an open panel is a reading, shared, and nothing else reads', async () => {
+  const { f, later, read } = fake()
+  await later(60_000)
+  await later(60_000)
+  assert.deepEqual([f.timers, f.waits], [0, []])
+  assert.equal((await read()).samples.length, 1)
+  f.pass(1_000)
+  assert.equal((await read()).samples.length, 1)
+  f.pass(9_000)
+  const second = await read()
+  assert.deepEqual([second.samples.length, cpuFigure(second).text, f.waits.length, f.timers], [2, '25%', 1, 0])
 })
 
 test('sleep leaves a gap, and nothing is caught up', async () => {

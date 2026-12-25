@@ -9,8 +9,9 @@ import { createGraphics } from './graphics'
 import { createMemory } from './memory'
 import { sessionIdOfPane, type RawWorkspace } from './model'
 import { openTarget } from './open'
-import type { AnswerRequest, Board, Machine, OpenRequest, OpenResult, TalkView } from './protocol'
+import type { AnswerRequest, Board, OpenRequest, OpenResult, TalkView } from './protocol'
 import { createReader } from './reader'
+import { followSettings } from './settings'
 import { OPEN_COMMAND, STATUS_ID, openPanel, statusItem } from './status'
 import { readTalk } from './talks'
 
@@ -30,24 +31,28 @@ export default function activate(orca: OrcaWorkerApi): void {
     workspaces: async () => (await orca.host.call('workspace.list', {})).workspaces as RawWorkspace[]
   })
   const answers = createAnswers({ run: orcaJson, botOf: reader.botOfItem, chatOpen: reader.chatOpen })
-  const computer = createComputer({ memory: createMemory(), graphics: createGraphics(), onRead: () => drawStatus() })
-  stop = computer.stop
-  let recording = false
+  const computer = createComputer({ memory: createMemory(), graphics: createGraphics(), onRead: () => visible && drawStatus() })
+  let visible = false
 
   // An Orca without a window has no status bar; the panel works all the same.
   const drawStatus = () =>
-    void orca.host.call('statusBar.update', { id: STATUS_ID, ...statusItem(computer.latest()), visible: recording }).catch(() => {})
-
-  /** The cards at the top, the status bar item and the recording go together. */
-  function record(on: boolean): void {
-    if (on === recording) return
-    recording = on
-    if (on) computer.start()
+    void orca.host.call('statusBar.update', { id: STATUS_ID, ...statusItem(computer.latest()), visible }).catch(() => {})
+  // Orca shows the manifest's text until it hears otherwise, and the item is off unless the person wants it. The item
+  // stays in the manifest in any case: a plugin that has one keeps its worker running.
+  drawStatus()
+  let stopped = false
+  followSettings(orca.settings, ({ background, statusBar }) => {
+    if (stopped) return
+    if (background) computer.start()
     else computer.stop()
-    drawStatus()
+    const was = visible
+    visible = background && statusBar
+    if (visible !== was) drawStatus()
+  })
+  stop = () => {
+    stopped = true
+    computer.stop()
   }
-  // Until a panel says that its cards are hidden; nothing tells the worker before.
-  record(true)
   orca.commands.register(OPEN_COMMAND, () => openPanel(orcaJson, import.meta.url))
   let board: { at: number; value: Board } | undefined
   /** Kept when `board` is dropped: whose messages may be read, and their names. */
@@ -99,11 +104,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('usage.get', () => reader.readUsage() as any)
-  orca.panels.handle('machine.get', (input): Promise<Machine | null> => {
-    const shown = (input as any)?.shown !== false
-    record(shown)
-    return (shown ? computer.read() : Promise.resolve(null)) as any
-  })
+  orca.panels.handle('machine.get', () => computer.read() as any)
 
   orca.panels.handle('avatar.get', (input) => botAvatar(String((input as any)?.name ?? '')) as any)
 

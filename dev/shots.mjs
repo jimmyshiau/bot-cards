@@ -1,5 +1,5 @@
 // Draws the panel in a headless Chrome with made-up data, checks clicks and keys, and saves PNGs.
-//   node dev/shots.mjs [out-folder] [--only=panel|machine|usage|answer|answers|messages|messages2|wide|scrollbar]      CHROME=<path to a Chrome or Chromium binary>
+//   node dev/shots.mjs [out-folder] [--only=panel|machine|usage|answer|answers|messages|messages2|wide|scrollbar|config]      CHROME=<path to a Chrome or Chromium binary>
 // Needs Node 22.13 or newer. Development only; Orca never loads this file.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -21,16 +21,16 @@ const THEMES = {
   light: { background: '#ffffff', foreground: '#0a0a0a', card: '#ffffff', 'muted-foreground': '#737373', accent: '#f5f5f5', border: '#e5e5e5', ring: '#a1a1a1', destructive: '#e40014' }
 }
 const stub = (theme) => `<style>:root{${Object.entries(THEMES[theme]).map(([k, v]) => `--orca-${k}:${v}`).join(';')}}</style>
-<script>document.documentElement.className='${theme}';window.opened=[];window.answered=[];window.reads=[];window.more=0;window.failRead=false;window.usageReads=0;window.failUsage=false;window.machineReads=0;window.busyNow=[12,14.4];window.beat=()=>{};
+<script>document.documentElement.className='${theme}';window.opened=[];window.answered=[];window.reads=[];window.more=0;window.failRead=false;window.usageReads=0;window.failUsage=false;window.machineReads=0;window.busyNow=[12,14.4];window.beat=()=>{};window.saved={backgroundMonitoring:true,statusBarItem:false};window.settingReads=0;window.failSettings=false;window.failSave=false;window.heard=[];
 const data=import('/dev/fixtures.ts');const start=Date.now();window.shift=0;
-window.orca={plugin:{on(){},async request(name,input){
+window.orca={settings:{async get(){window.settingReads++;if(window.failSettings)throw new Error('down');return{...window.saved}},async set(k,v){if(window.failSave)throw new Error('refused');window.saved[k]=v;window.heard.forEach(f=>f({key:k}))},onDidChange(f){window.heard.push(f);return{dispose(){}}}},plugin:{on(){},async request(name,input){
   const m=await data;
   if(name==='board.get'){const b=m.sampleBoard(start);if(window.shift){b.bots.unshift({...b.bots[3],id:'new',name:'New bot'})}return b}
   if(name==='ask.get')return structuredClone(m.sampleAsks[input.uid]);
   if(name==='ask.answer'){window.answered.push(input);return{result:'sent',said:['(sent)']}}
   if(name==='talk.get'){window.reads.push(input.session);if(window.failRead)throw new Error('down');return (await import('/src/talk.ts')).pickTalk(m.sampleTalk(input.session,window.more),()=>'客服小幫手')}
   if(name==='usage.get'){window.usageReads++;if(window.failUsage)throw new Error('down');return m.sampleUsage(start)}
-  if(name==='machine.get'){window.machineReads++;window.shownSaid=input?.shown;if(window.failUsage)throw new Error('down');return m.sampleMachine(Date.now(),...window.busyNow)}
+  if(name==='machine.get'){window.machineReads++;if(window.failUsage)throw new Error('down');return m.sampleMachine(Date.now(),...window.busyNow)}
   if(name==='open'){window.opened.push(input);return{ok:true}}
   const hue=[...input.name].reduce((n,c)=>n+c.codePointAt(0)*7,0)%360;
   return{src:null,color:'hsl('+hue+' 35% 32%)'}}}}</script>`
@@ -102,7 +102,7 @@ const click = async (selector) => {
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const key = async (k, code) => {
   for (const type of ['keyDown', 'keyUp']) {
-    await cdp('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: { Enter: 13, Escape: 27 }[k] ?? 32, ...(type === 'keyDown' && k !== 'Escape' ? { text: k === 'Enter' ? '\r' : ' ' } : {}) })
+    await cdp('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: { Enter: 13, Escape: 27, Tab: 9 }[k] ?? 32, ...(type === 'keyDown' && k.length !== 3 && k !== 'Escape' ? { text: k === 'Enter' ? '\r' : ' ' } : {}) })
   }
 }
 const failures = []
@@ -129,7 +129,7 @@ async function shoot(name, selector) {
   await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false })
   await settle()
   const clip = selector
-    ? { ...(await js(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).closest('.card, #levels, #gauges').getBoundingClientRect();return{x:0,y:r.y-8,width:innerWidth,height:r.height+16}})()`)), scale: 1 }
+    ? { ...(await js(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).closest('.card, #levels, #gauges, #config').getBoundingClientRect();const h=document.querySelector(${JSON.stringify(selector)}).id==='config'?150:r.height+16;return{x:0,y:Math.max(0,r.y-8),width:innerWidth,height:h}})()`)), scale: 1 }
     : undefined
   const { data } = await cdp('Page.captureScreenshot', { format: 'png', ...(clip ? { clip } : {}) })
   mkdirSync(out, { recursive: true })
@@ -215,14 +215,14 @@ try {
     await js(`document.getElementById('gauges-toggle').focus()`)
     await key('Enter', 'Enter')
     check('it hides the cards, and they take no space', (await button()) === 'Show computer usage|Show computer usage|false|false' && (await top()) < was - 40, [await button(), was, await top()])
-    check('hiding them tells the worker at once', (await js('window.shownSaid')) === false)
     check('the bot cards keep their figures', (await js(`document.querySelector('.usage').textContent`)) !== '')
     await cdp('Page.reload')
     await settle()
     check('the choice is remembered', (await button()).endsWith('false|false'), await button())
-    check('and told to the worker again', (await js('window.shownSaid')) === false)
-    await js(`document.getElementById('gauges-toggle').click();window.busyNow=[91,22.1]`)
-    check('showing them tells it too', (await js('window.shownSaid')) === true)
+    check('hidden cards ask for nothing', (await js('window.machineReads')) === 0)
+    check('and the hide button leaves the settings alone', (await js('JSON.stringify(window.saved)')) === '{"backgroundMonitoring":true,"statusBarItem":false}')
+    await js(`window.busyNow=[91,22.1];document.getElementById('gauges-toggle').click()`)
+    check('showing them asks at once', (await js('window.machineReads')) === 1)
     await wait(10_500)
     check('a new reading changes the level', await js(`[...document.querySelectorAll('.gauge')].map(e=>e.querySelector('.gauge-now').textContent+e.dataset.level).join()`) === '91%strained,92%busy,8%ok', await words())
     // Computers that give less: only what is there, no dash and no empty place.
@@ -252,6 +252,77 @@ try {
       const fits = await js(`[...document.querySelectorAll('#sparse .gauge')].every(e=>{const r=e.getBoundingClientRect();return[...e.querySelectorAll('span')].every(c=>c.getBoundingClientRect().right<=r.right-5)&&e.querySelector('.gauge-value').getBoundingClientRect().bottom<=e.querySelector('svg').getBoundingClientRect().top+1})`)
       check(`${width}px: the longest figures are not cut`, fits)
     }
+  }
+
+  if (part('config')) {
+    const rows = () => js(`[...document.querySelectorAll('.switch-row')].map(e=>[e.getAttribute('aria-checked'),e.getAttribute('aria-disabled'),document.getElementById(e.getAttribute('aria-labelledby')).textContent,document.getElementById(e.getAttribute('aria-describedby')).textContent].join('|')).join('\\n')`)
+    const ON = 'Background monitoring|Records the charts while the panel is closed'
+    const BAR = 'Status bar item|Shows CPU and RAM in the status bar'
+    const BLOCKED = 'Status bar item|Needs background monitoring'
+    const isOpen = () => js(`!document.getElementById('config').hidden`)
+    const saved = () => js(`[window.saved.backgroundMonitoring,window.saved.statusBarItem].join()`)
+    const focused = () => js(`document.activeElement.id||document.activeElement.dataset.switch||Object.keys(document.activeElement.dataset).join()`)
+    for (const theme of ['light', 'dark']) {
+      for (const width of [320, 400, 700]) {
+        await show(width, theme, null)
+        const gear = await js(`(()=>{const[a,b]=['gauges-toggle','config-open'].map(i=>document.getElementById(i).getBoundingClientRect());return b.left>=a.right&&b.top===a.top&&b.right<=innerWidth-9})()`)
+        check(`${width}px ${theme}: the gear is next to the button that hides the cards`, gear)
+        await js(`document.getElementById('config-open').click()`)
+        const fits = await js(`(()=>{const c=document.getElementById('config');const r=c.getBoundingClientRect();return r.width===innerWidth&&r.height===innerHeight&&c.scrollWidth<=c.clientWidth&&[...c.querySelectorAll('.switch-words span')].every(e=>e.scrollWidth<=e.clientWidth+1&&e.getBoundingClientRect().height<20)&&document.elementFromPoint(innerWidth/2,innerHeight-20).closest('#config')===c})()`)
+        check(`${width}px ${theme}: the view covers the board, each line fits on one line`, fits)
+        if (folder) await shoot(`settings-${width}-${theme}.png`, '#config')
+      }
+    }
+    await show(380, 'dark', null)
+    await js(`document.querySelector('.chip[data-s="idle"]').click();document.getElementById('list').scrollTop=300`)
+    const before = await js(`[document.getElementById('list').scrollTop,[...document.querySelectorAll('.chip.on')].map(e=>e.dataset.s)].join()`)
+    const asked = await js('window.machineReads')
+    await js(`document.getElementById('config-open').focus()`)
+    await key('Enter', 'Enter')
+    check('the gear opens it by keyboard, on the way back', (await isOpen()) && (await focused()) === 'back', await focused())
+    check('the defaults: monitoring on, status bar off', (await rows()) === `true|false|${ON}\nfalse|false|${BAR}`, await rows())
+    check('the board under it cannot be reached', await js(`document.querySelector('.top').inert&&document.getElementById('list').inert`))
+    await shoot('settings-380-dark.png', '#config')
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 380, height: 900, deviceScaleFactor: 2, mobile: false })
+    await key('Tab', 'Tab')
+    await key('Tab', 'Tab')
+    check('Tab reaches the switches', (await focused()) === 'statusBar', await focused())
+    await key(' ', 'Space')
+    check('Space turns one on, at once', (await saved()) === 'true,true' && (await rows()) === `true|false|${ON}\ntrue|false|${BAR}`, await rows())
+    await js(`document.querySelector('[data-switch="background"]').focus()`)
+    await key('Enter', 'Enter')
+    check('monitoring off disables the other, says why, and keeps its value', (await saved()) === 'false,true' && (await rows()) === `false|false|${ON}\ntrue|true|${BLOCKED}`, await rows())
+    await js(`document.querySelector('[data-switch="statusBar"]').click()`)
+    check('a disabled switch does nothing', (await saved()) === 'false,true')
+    if (folder) await shoot('settings-off-380-dark.png', '#config')
+    await js(`window.saved.backgroundMonitoring=true;window.heard.forEach(f=>f({key:'backgroundMonitoring'}))`)
+    check('a change in Orca’s Settings shows here', (await rows()) === `true|false|${ON}\ntrue|false|${BAR}`, await rows())
+    await js(`window.failSave=true;document.querySelector('[data-switch="statusBar"]').click()`)
+    check('a value that cannot be saved goes back, and says so', (await saved()) === 'true,true' && (await rows()).endsWith(`true|false|${BAR}`) && (await js(`document.querySelector('.config-error').textContent`)) !== '', await rows())
+    await wait(10_500)
+    check('no figures are asked for while it covers the cards', (await js('window.machineReads')) === asked)
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 380, height: 900, deviceScaleFactor: 2, mobile: false })
+    await js(`document.getElementById('list').scrollTop=300`)
+    await key('Escape', 'Escape')
+    const after = await js(`[document.getElementById('list').scrollTop,[...document.querySelectorAll('.chip.on')].map(e=>e.dataset.s)].join()`)
+    check('Escape goes back to the gear, with filters and scrolling as before', !(await isOpen()) && (await focused()) === 'config-open' && after === before && !(await js(`document.getElementById('list').inert`)), [before, after])
+    check('and the cards ask again', (await js('window.machineReads')) === asked + 1)
+    // Scrolling stays even without being set again.
+    await js(`document.getElementById('config-open').click()`)
+    await wait(3500)
+    await js(`document.querySelector('[data-back]').click()`)
+    check('the back button does the same', !(await isOpen()) && (await js(`document.getElementById('list').scrollTop`)) === 300, await js(`document.getElementById('list').scrollTop`))
+    await click(`${ONE} [data-option="0.1"]`)
+    await js(`document.getElementById('config-open').click()`)
+    await wait(3500)
+    check('an answer in its countdown is not sent from under the view', (await sent()) === 0 && (await phase(ONE)) === 'open', await phase(ONE))
+    await key('Escape', 'Escape')
+    await js(`window.saved.backgroundMonitoring=false;window.heard.forEach(f=>f({key:'backgroundMonitoring'}))`)
+    const reads = await js('window.machineReads')
+    await wait(20_500)
+    check('without monitoring the open panel still draws its cards', (await js('window.machineReads')) > reads && (await js(`document.querySelector('.gauge-now').textContent`)) === '12%')
+    await js(`window.failSettings=true;window.saved.backgroundMonitoring=true;window.heard.forEach(f=>f({key:'x'}))`)
+    check('a failed read keeps the last values', (await rows()).startsWith('false|'), await rows())
   }
 
   if (part('usage')) {

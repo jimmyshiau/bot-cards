@@ -32,14 +32,20 @@ their levels, colors and look, how a Mac's memory is counted, how the GPU is rea
   | Windows | no: its sensor needs administrator rights | NVIDIA, on a computer without a battery; the busiest GPU |
   | Linux | no | no |
 
-  The button at the end of the title line hides and shows them, and the choice is remembered. The lines are kept in
+  The button beside the gear hides and shows them, and the choice is remembered; it stops nothing. The lines are kept in
   memory only. Unlike the figures on the bot cards, these are the whole computer's.
-- **CPU and memory in the status bar**, as in `CPU 19% · RAM 69%`: yellow when either is Busy or Strained, red
-  when Critical, with the details in the tooltip. Pressing it, or the command "Bot Cards: Open", opens the panel.
-  Hiding the cards hides it too.
-
   ![Each level, made-up data](docs/levels-380-dark.png)
   ![The same in light](docs/levels-380-light.png)
+
+- **CPU and memory in the status bar**, if you turn it on: as in `CPU 19% · RAM 69%`, yellow when either is Busy or
+  Strained, red when Critical, with the details in the tooltip. Pressing it, or the command "Bot Cards: Open", opens the
+  panel.
+- **Settings:** the gear at the end of the title line opens two switches, which Orca's own Settings page shows as well.
+  - *Background monitoring*, on at first: records the charts while the panel is closed. Off, the figures are read only
+    while the panel shows them.
+  - *Status bar item*, off at first. It needs background monitoring.
+
+  ![The settings](docs/settings-380-dark.png)
 
 - **Filters:** Working, Needs you, Done, Waiting, Idle, Failed. Counts are bot chats, by their strongest
   status; Waiting counts the waiting and planned items themselves. With Waiting on, a chat with such an item
@@ -95,7 +101,8 @@ Nothing is ever sent on load, on refresh or by itself.
 
 ## Access
 
-Capabilities: `agent:read`, `workspace:read`, `workspace:write` (only to open a workspace you click).
+Capabilities: `agent:read`, `workspace:read`, `workspace:write` (only to open a workspace you click), `settings:own` (its
+two switches).
 The worker is a Node process with your user account's access. It makes no network requests of its own, and runs
 only these `orca` commands (all with `--json`):
 
@@ -119,8 +126,8 @@ only these `orca` commands (all with `--json`):
 
 ### In the background
 
-The plugin records this computer's CPU and memory every 10 s for as long as it is enabled, with the panel open or not,
-for the status bar item and so that the charts are there when you open the panel. That is Node's `os` and, on a
+With *Background monitoring* on, the plugin records this computer's CPU and memory every 10 s for as long as it is
+enabled, with the panel open or not, so that the charts are complete when you open the panel. That is Node's `os` and, on a
 Mac, two system programs: `/usr/bin/vm_stat`, and
 `/usr/sbin/sysctl -n hw.memsize vm.swapusage kern.memorystatus_vm_pressure_level`. The last 15 minutes are kept in
 memory only. Everything else above runs only while the panel is visible or when you press something.
@@ -135,9 +142,8 @@ these arguments. CPU and memory never wait for them.
 | `C:\Windows\System32\nvidia-smi.exe --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits` (older drivers: `C:\Program Files\NVIDIA Corporation\NVSMI\`) | an NVIDIA GPU on Windows |
 | `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, printing `SystemInformation.PowerStatus.BatteryChargeStatus` | once, and only where `nvidia-smi.exe` is: with a battery the GPU is not asked, because that would wake a laptop's sleeping GPU |
 
-To stop all of this, hide the cards with the button at the end of the title line. That hides the status bar item as well;
-showing the cards brings all of it back. After Orca restarts, the item shows and the recording runs until a panel is
-opened and tells the worker that the cards are hidden.
+To stop all of this, turn off *Background monitoring*. Then these figures are read only while a panel is open with its
+computer cards shown, and no timer or program runs otherwise.
 
 At most 6 old bot copies are refreshed in one round. For bot pictures it reads `~/.orca/bots/*/bot.json`,
 `avatar.png` and Orca's own mascot images; on a Mac, `/usr/bin/sips` shrinks uploaded pictures.

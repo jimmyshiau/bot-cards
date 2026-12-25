@@ -4,9 +4,11 @@ import { openTarget } from './open'
 import { OPEN_COMMAND } from './status'
 import * as worker from './worker'
 
+const CAPABILITIES = ['agent:read', 'workspace:read', 'workspace:write', 'settings:own']
+
 test('a click opens a workspace through Orca, and an unknown chat is refused', async () => {
   const host = mockHost({
-    capabilities: ['agent:read', 'workspace:read', 'workspace:write'],
+    capabilities: CAPABILITIES,
     results: { 'workspace.open': { ok: true } }
   })
   const w = await mountWorker(worker as any, {
@@ -30,7 +32,10 @@ test('the speech bubble, a title and a chat line open the chat, closed or not', 
   assert.ok(isAllowed(calls[0]))
 })
 
-test('the worker records from its start, until a panel says the cards are hidden or Orca stops it', async () => {
+const settled = () => new Promise((done) => setTimeout(done, 20))
+
+/** Runs `use` with the worker's timers counted instead of started. */
+async function withTimers(use: (timers: Set<unknown>) => Promise<void>): Promise<void> {
   const real = [globalThis.setInterval, globalThis.clearInterval] as const
   const timers = new Set<unknown>()
   globalThis.setInterval = ((_: unknown, ms: number) => {
@@ -40,27 +45,70 @@ test('the worker records from its start, until a panel says the cards are hidden
   }) as any
   globalThis.clearInterval = ((timer: unknown) => void timers.delete(timer)) as any
   try {
-    const host = mockHost({ capabilities: ['agent:read', 'workspace:read', 'workspace:write'], results: { 'statusBar.update': { ok: true } } })
-    const items = () => host.callsOf('statusBar.update') as any[]
-    const w = await mountWorker(worker as any, { host, commands: [OPEN_COMMAND] })
-    assert.deepEqual([items()[0].id, items()[0].text, items()[0].visible], ['computer', 'CPU – · RAM –', true])
-    assert.deepEqual([...timers], [{ ms: 10_000 }])
-    assert.equal(await w.request('machine.get', { shown: false }), null)
-    assert.equal(timers.size, 0)
-    assert.equal(items().at(-1).visible, false)
-    // Said again every 10 seconds; nothing changes, nothing is sent.
-    await w.request('machine.get', { shown: false })
-    assert.equal(items().filter((i) => i.visible === false).length, 1)
-    const shown = (await w.request('machine.get', { shown: true })) as any
-    assert.ok(shown.samples.length >= 1 && shown.cores > 0)
-    await w.request('machine.get', { shown: true })
-    assert.equal(timers.size, 1)
-    assert.equal(items().at(-1).visible, true)
-    assert.ok(/^CPU \d+% · RAM \d+%$/.test(items().at(-1).text), items().at(-1).text)
-    assert.deepEqual(w.refusals, [])
-    await w.deactivate()
-    assert.equal(timers.size, 0)
+    await use(timers)
   } finally {
     ;[globalThis.setInterval, globalThis.clearInterval] = real
   }
-})
+}
+
+async function start(settings: Record<string, boolean>, more: object = {}) {
+  const host = mockHost({ capabilities: CAPABILITIES, settings, results: { 'statusBar.update': { ok: true } }, ...more })
+  let api: any
+  const activate = (orca: any) => worker.default((api = orca))
+  const w = await mountWorker({ default: activate, deactivate: worker.deactivate } as any, { host, commands: [OPEN_COMMAND] })
+  const items = () => host.callsOf('statusBar.update') as any[]
+  // As a change in the panel or in Orca's Settings: every listener hears it.
+  const change = async (key: string, value: boolean) => {
+    await api.settings.set(key, value)
+    await settled()
+  }
+  await settled()
+  return { host, w, items, change }
+}
+
+test('by default the worker records, with the status bar item hidden from the first moment', () =>
+  withTimers(async (timers) => {
+    const { w, items } = await start({})
+    assert.deepEqual([...timers], [{ ms: 10_000 }])
+    const machine = (await w.request('machine.get', {})) as any
+    assert.ok(machine.samples.length >= 1 && machine.cores > 0)
+    assert.deepEqual(items().map(({ id, visible }) => [id, visible]), [['computer', false]])
+    assert.deepEqual(w.refusals, [])
+    await w.deactivate()
+    assert.equal(timers.size, 0)
+  }))
+
+test('the status bar switch shows and hides the item, and leaves the recording alone', () =>
+  withTimers(async (timers) => {
+    const { w, items, change } = await start({})
+    await w.request('machine.get', {})
+    await change('statusBarItem', true)
+    assert.equal(items().at(-1).visible, true)
+    assert.ok(/^CPU \d+% · RAM \d+%$/.test(items().at(-1).text), items().at(-1).text)
+    await change('statusBarItem', false)
+    assert.equal(items().at(-1).visible, false)
+    assert.equal(timers.size, 1)
+    await w.deactivate()
+  }))
+
+test('monitoring off: no timer, no item, and only an open panel reads; its own value brings the item back', () =>
+  withTimers(async (timers) => {
+    const { w, items, change } = await start({ backgroundMonitoring: false, statusBarItem: true })
+    assert.deepEqual([timers.size, items().map((i) => i.visible)], [0, [false]])
+    const machine = (await w.request('machine.get', {})) as any
+    assert.ok(machine.samples.length === 1 && machine.cores > 0)
+    assert.deepEqual([timers.size, items().length], [0, 1])
+    await change('backgroundMonitoring', true)
+    assert.deepEqual([timers.size, items().at(-1).visible], [1, true])
+    await change('backgroundMonitoring', false)
+    assert.deepEqual([timers.size, items().at(-1).visible], [0, false])
+    await w.deactivate()
+  }))
+
+test('settings that cannot be read are the defaults, and the plugin works without the capability', () =>
+  withTimers(async (timers) => {
+    const { w, items } = await start({}, { capabilities: CAPABILITIES.slice(0, 3) })
+    assert.deepEqual([timers.size, items().map((i) => i.visible)], [1, [false]])
+    assert.ok(((await w.request('machine.get', {})) as any).samples.length)
+    await w.deactivate()
+  }))

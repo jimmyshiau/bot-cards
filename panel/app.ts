@@ -5,6 +5,7 @@ import { createTalkBox, type TalkBox } from './talk'
 import { createReply, type Memory } from '../src/reply'
 import { dueToRead, type TalkRead } from '../src/talk'
 import { createGauges } from './machine'
+import { createConfig } from './config'
 import { FRESH_MS } from '../src/machine'
 import { usageText, usageTip } from '../src/usage'
 import { STATUSES } from '../src/protocol'
@@ -126,16 +127,16 @@ function loadAvatars(b: Board): void {
 
 const USAGE_MS = 10_000
 
-/** Asks every 10 seconds while the panel is visible, once at a time, or `now`. A failed read only lets the last one run out. */
-function everyTen<T>(method: string, got: (value: T) => void, ready = () => true, input = () => ({})): (now?: boolean) => void {
+/** Asks every 10 seconds while the panel is visible, once at a time. A failed read only lets the last one run out. */
+function everyTen<T>(method: string, got: (value: T) => void, ready = () => true): () => void {
   let askedAt = 0
   let waiting = false
-  return (now = false) => {
-    if (!now && (document.hidden || waiting || !ready() || Date.now() - askedAt < USAGE_MS - 200)) return
+  return () => {
+    if (document.hidden || waiting || !ready() || Date.now() - askedAt < USAGE_MS - 200) return
     waiting = true
     askedAt = Date.now()
     orca.plugin
-      .request(method, input(), { timeoutMs: 20_000 })
+      .request(method, {}, { timeoutMs: 20_000 })
       .then(got)
       .catch(() => {})
       .finally(() => (waiting = false))
@@ -154,15 +155,14 @@ const loadUsage = everyTen<Usage>(
 
 let machine: { at: number; value: Machine | null } | null = null
 const drawGauges = createGauges($('gauges'))
-// Said each time, not once: a worker that has started again records until it hears that the cards are hidden.
+// Asked only while the cards are on screen: without background monitoring, that is what makes the worker read.
 const loadMachine = everyTen<Machine | null>(
   'machine.get',
   (value) => {
     machine = { at: Date.now(), value }
     fillMachine()
   },
-  () => true,
-  () => ({ shown: prefs.machine })
+  () => prefs.machine && !config.isOpen()
 )
 const fillMachine = () => drawGauges(machine && Date.now() - machine.at < FRESH_MS ? machine.value : null)
 
@@ -615,7 +615,7 @@ $('chips').addEventListener('click', (event) => {
 $('gauges-toggle').addEventListener('click', () => {
   savePrefs({ ...prefs, machine: !prefs.machine })
   showGauges()
-  loadMachine(true)
+  loadMachine()
 })
 
 orca.plugin.on('board.changed', () => void refresh())
@@ -629,6 +629,14 @@ setInterval(() => {
   loadUsage()
   loadMachine()
 }, USAGE_MS)
+
+// Everything in the header, the errors and the list waits underneath, so filters and scrolling are as they were.
+const config = createConfig($('config'), $('config-open'), [document.querySelector<HTMLElement>('.top')!, $('errors'), list], orca.settings, (open) => {
+  // No answer may go out while its countdown is out of sight.
+  if (open) undoAll()
+  else loadMachine()
+})
+
 showGauges()
 loadMachine()
 render()

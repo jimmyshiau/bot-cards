@@ -140,7 +140,7 @@ test('Windows: the older place, and no program at all without NVIDIA', async () 
   assert.deepEqual([(await none.read()).gpu, none.f.calls], [null, []])
 })
 
-test('a GPU read that hangs delays nothing, is not started twice, and stops with the cards', async () => {
+test('a GPU read that hangs delays nothing, is not started twice, and is never waited for', async () => {
   let runs = 0
   let clock = 1_000_000
   let tick = () => {}
@@ -168,7 +168,7 @@ test('a GPU read that hangs delays nothing, is not started twice, and stops with
   assert.deepEqual([known, runs], [{ cpuTemp: null, gpu: null }, 2])
 })
 
-test('the GPU line follows the recording; hidden cards read nothing', async () => {
+test('the GPU line follows the recording; switched off, nothing is read', async () => {
   const { f, graphics } = fake('darwin', { ioreg: IOREG, osascript: '{}' })
   let tick = () => {}
   const computer = createComputer({
