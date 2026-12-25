@@ -1,0 +1,327 @@
+import { assert, test } from 'orca/testing'
+import {
+  buildBoard,
+  pathKey,
+  sessionIdOfPane,
+  type BoardInputs,
+  type RawAgent,
+  type RawChat,
+  type RawItem,
+  type RawWorker
+} from './model'
+import type { Board } from './protocol'
+import { countStatuses } from './view'
+
+const NOW = 1_800_000_000_000
+const MIN = 60_000
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const ago = (min: number) => NOW - min * MIN
+
+const chat = (n: number, extra: Partial<RawChat> = {}): RawChat => ({ id: id(n), title: `Chat ${n}`, lastActivityAt: ago(300 + n), ...extra })
+const pane = (n: number, bot: string, extra: Partial<RawAgent> = {}): RawAgent => ({
+  orcaSessionId: id(n),
+  kind: 'chat',
+  state: 'done',
+  worktreeId: `folder:${bot}`,
+  workspace: bot,
+  updatedAt: ago(300 + n),
+  ...extra
+})
+/** An agent in the shop repository's "cart" worktree unless told otherwise. */
+const agent = (n: number, extra: Partial<RawAgent> = {}): RawAgent => ({
+  orcaSessionId: id(n),
+  state: 'working',
+  worktreeId: 'repo::/w/cart',
+  title: `Agent ${n}`,
+  updatedAt: ago(1),
+  ...extra
+})
+const worker = (n: number, extra: Partial<RawWorker> = {}): RawWorker => ({
+  dispatchId: `ctx_${n}`,
+  state: 'ready',
+  liveness: 'live',
+  worktreeId: 'repo::/w/cart',
+  title: `Task ${n}`,
+  known: true,
+  startedAt: ago(20),
+  ...extra
+})
+const item = (n: number, status: string, extra: Partial<RawItem> = {}): RawItem => ({
+  uid: `uid-${n}`,
+  number: n,
+  title: `Item ${n}`,
+  status,
+  question: null,
+  waitFor: null,
+  chatId: id(1),
+  lastActivityAt: ago(10 + n),
+  links: [],
+  ...extra
+})
+const link = (n: number, state: string | null = null) => ({ ref: `ctx_${n}`, state, name: null })
+
+/** Two bots, Ada (chats 1 Home, 2, 3 closed) and Bo (chat 20 Home), all idle. */
+function build(over: Partial<BoardInputs> = {}): Board {
+  return buildBoard({
+    now: NOW,
+    bots: [
+      { id: 'ada', name: 'Ada' },
+      { id: 'bo', name: 'Bo' }
+    ],
+    chatsByBot: { Ada: [chat(1, { home: true }), chat(2), chat(3, { closed: true })], Bo: [chat(20, { home: true })] },
+    itemsByBot: {},
+    agents: [pane(1, 'Ada'), pane(2, 'Ada'), pane(20, 'Bo')],
+    workspaces: [
+      { id: 'folder:Ada', kind: 'folder', name: 'Ada', path: '/b/ada' },
+      { id: 'folder:Bo', kind: 'folder', name: 'Bo', path: '/b/bo' },
+      { id: 'ws-cart', kind: 'worktree', name: 'cart', project: 'shop', path: '/w/cart' }
+    ],
+    workers: [],
+    outcomes: {},
+    errors: [],
+    ...over
+  })
+}
+const panes = [pane(1, 'Ada'), pane(2, 'Ada'), pane(20, 'Bo')]
+const chatOf = (b: Board, n: number) => b.bots.flatMap((x) => x.chats).find((c) => c.id === id(n))
+const agentsOf = (b: Board) => b.projects.flatMap((p) => p.agents)
+const total = (b: Board) => Object.values(countStatuses(b)).reduce((a, n) => a + n, 0)
+
+test('a worker sits under the item that links it, and nowhere else', () => {
+  const b = build({
+    itemsByBot: { Ada: [item(1, 'in_progress'), item(2, 'in_progress', { links: [link(1)] })] },
+    agents: [...panes, agent(50)],
+    workers: [worker(1, { creatorSessionId: id(1), assigneeSessionId: id(50) })]
+  })
+  const home = chatOf(b, 1)!
+  assert.deepEqual(home.items.map((i) => [i.number, i.workers.map((w) => w.title)]), [[1, []], [2, ['Task 1']]])
+  assert.deepEqual(home.workers, [])
+  assert.deepEqual(agentsOf(b), [])
+  const card = home.items[1].workers[0]
+  assert.equal(card.workspace, 'cart')
+  assert.deepEqual(card.open, { kind: 'workspace', workspaceId: 'ws-cart' })
+})
+
+test('an item sits under its own chat even when another chat started its worker', () => {
+  const b = build({
+    itemsByBot: { Ada: [item(1, 'in_progress', { chatId: id(2), links: [link(1)] })] },
+    workers: [worker(1, { creatorSessionId: id(1) })]
+  })
+  assert.equal(chatOf(b, 2)!.items[0].workers.length, 1)
+  assert.equal(chatOf(b, 1)!.workers.length, 0)
+})
+
+test('a worker two items link shows once, under the one in progress', () => {
+  const b = build({
+    itemsByBot: { Ada: [item(1, 'waiting', { links: [link(1)] }), item(2, 'in_progress', { links: [link(1)] })] },
+    workers: [worker(1, { creatorSessionId: id(1) })]
+  })
+  assert.deepEqual(chatOf(b, 1)!.items.map((i) => [i.number, i.workers.length]), [[1, 0], [2, 1]])
+})
+
+test('a worker started for an item goes there before the item links it', () => {
+  const b = build({
+    itemsByBot: { Ada: [item(4, 'in_progress')] },
+    workers: [worker(1, { creatorSessionId: id(2), originItemUid: 'uid-4' })]
+  })
+  assert.equal(chatOf(b, 1)!.items[0].workers.length, 1)
+})
+
+test('a worker with no item sits right under the chat that started it', () => {
+  const b = build({
+    itemsByBot: { Ada: [item(1, 'planned', { chatId: id(2) })] },
+    workers: [worker(1, { creatorSessionId: id(2) })]
+  })
+  const c = chatOf(b, 2)!
+  assert.deepEqual(c.workers.map((w) => w.id), ['ctx_1'])
+  assert.deepEqual(c.items[0].workers, [])
+  assert.equal(c.status, 'working')
+})
+
+test('a worker in a shared workspace claims only its own agent', () => {
+  const b = build({
+    agents: [...panes, agent(50), agent(51, { title: 'Mine' }), agent(52, { orcaSessionId: null, paneKey: 'tab:leaf', title: 'Terminal' })],
+    workers: [worker(1, { creatorSessionId: id(1), assigneeSessionId: id(50) })]
+  })
+  assert.equal(chatOf(b, 1)!.workers.length, 1)
+  assert.deepEqual(agentsOf(b).map((a) => a.title).sort(), ['Mine', 'Terminal'])
+})
+
+test('a terminal worker is matched by its pane', () => {
+  const b = build({
+    agents: [...panes, agent(52, { orcaSessionId: null, paneKey: 'tab:leaf', state: 'blocked' })],
+    workers: [worker(1, { creatorSessionId: id(1), assigneePaneKey: 'tab:leaf' })]
+  })
+  assert.equal(chatOf(b, 1)!.workers[0].status, 'needs-you')
+  assert.deepEqual(agentsOf(b), [])
+})
+
+test('a worker started by a worker goes under the same chat, not deeper', () => {
+  const b = build({
+    itemsByBot: { Ada: [item(1, 'in_progress', { links: [link(1)] })] },
+    agents: [...panes, agent(50), agent(51), agent(52)],
+    workers: [
+      worker(3, { creatorDispatchId: 'ctx_2', assigneeSessionId: id(52) }),
+      worker(2, { creatorSessionId: id(50), assigneeSessionId: id(51) }),
+      worker(1, { creatorSessionId: id(1), assigneeSessionId: id(50) })
+    ]
+  })
+  const home = chatOf(b, 1)!
+  assert.deepEqual(home.items[0].workers.map((w) => w.id), ['ctx_1'])
+  assert.deepEqual(home.workers.map((w) => w.id).sort(), ['ctx_2', 'ctx_3'])
+  assert.deepEqual(agentsOf(b), [])
+})
+
+test('who started whom is followed through workers Orca no longer lists', () => {
+  const b = build({
+    workers: [worker(2, { creatorSessionId: id(50) })],
+    lineage: [worker(1, { creatorSessionId: id(2), assigneeSessionId: id(50) })]
+  })
+  assert.equal(chatOf(b, 2)!.workers.length, 1)
+})
+
+test('workers that name each other do not loop', () => {
+  const b = build({
+    workers: [worker(1, { creatorDispatchId: 'ctx_2' }), worker(2, { creatorDispatchId: 'ctx_1' })]
+  })
+  assert.equal(agentsOf(b).length, 2)
+})
+
+test('a closed chat stays while its worker runs, and goes when nothing is left', () => {
+  const running = build({ workers: [worker(1, { creatorSessionId: id(3) })] })
+  assert.equal(chatOf(running, 3)!.status, 'working')
+  const old = build({ workers: [worker(1, { creatorSessionId: id(3), state: 'succeeded', liveness: 'exited', completedAt: ago(90) })] })
+  assert.equal(chatOf(old, 3), undefined)
+})
+
+test('waiting and planned items count as Idle and keep their own word', () => {
+  const b = build({
+    itemsByBot: { Ada: [item(1, 'waiting', { waitFor: 'Sam looks at it at 10:00' }), item(2, 'planned')] }
+  })
+  const home = chatOf(b, 1)!
+  assert.deepEqual(home.items.map((i) => [i.status, i.word, i.note]), [['idle', 'Waiting', 'Sam looks at it at 10:00'], ['idle', 'Planned', null]])
+  assert.equal(home.status, 'idle')
+})
+
+test('an item in progress is Working only with a live worker or a replying chat', () => {
+  const one = (over: Partial<BoardInputs>) => chatOf(build({ itemsByBot: { Ada: [item(1, 'in_progress', { links: [link(1)] })] }, ...over }), 1)!.items[0]
+  assert.equal(one({}).status, 'idle')
+  assert.equal(one({}).word, 'In progress')
+  assert.equal(one({ workers: [worker(1)] }).status, 'working')
+  assert.equal(one({ workers: [worker(1, { state: 'succeeded', liveness: 'exited', completedAt: ago(5) })] }).status, 'idle')
+  assert.equal(one({ agents: [pane(1, 'Ada', { state: 'working' })] }).status, 'working')
+})
+
+test('an item that needs you wins over a running worker', () => {
+  const b = build({
+    itemsByBot: { Ada: [item(1, 'needs_you', { question: 'Ship it?' })] },
+    workers: [worker(1, { creatorSessionId: id(1) })]
+  })
+  assert.equal(chatOf(b, 1)!.status, 'needs-you')
+  assert.equal(chatOf(b, 1)!.items[0].note, 'Ship it?')
+  assert.equal(b.bots.find((x) => x.name === 'Ada')!.status, 'needs-you')
+})
+
+test('an item with no listed chat goes to Home, or still shows when there is none', () => {
+  const b = build({ itemsByBot: { Ada: [item(1, 'planned', { chatId: null }), item(2, 'planned', { chatId: id(999) })] } })
+  assert.equal(chatOf(b, 1)!.items.length, 2)
+  const bare = build({ chatsByBot: {}, agents: [], itemsByBot: { Bo: [item(3, 'planned', { chatId: null })] } })
+  assert.equal(bare.bots.find((x) => x.name === 'Bo')!.chats[0].items.length, 1)
+})
+
+test('counts take chats and standalone agents once, never the cards inside', () => {
+  const b = build({
+    itemsByBot: { Ada: [item(1, 'needs_you'), item(2, 'in_progress', { links: [link(1)] })] },
+    agents: [...panes, agent(50), agent(51), agent(60)],
+    workers: [
+      worker(1, { creatorSessionId: id(1), assigneeSessionId: id(50) }),
+      worker(2, { creatorSessionId: id(2), assigneeSessionId: id(51) })
+    ]
+  })
+  assert.deepEqual(countStatuses(b), { working: 2, 'needs-you': 1, done: 0, idle: 1, failed: 0 })
+  assert.equal(total(b), 4)
+})
+
+test('bots go by newest chat activity, not status; closed chats count', () => {
+  const chatsByBot = { Ada: [chat(1, { home: true, lastActivityAt: ago(50) })], Bo: [chat(20, { home: true, lastActivityAt: ago(900) })] }
+  const quiet = { agents: [], itemsByBot: { Bo: [item(1, 'needs_you', { chatId: id(20), lastActivityAt: ago(1) })] } }
+  assert.deepEqual(build({ ...quiet, chatsByBot }).bots.map((x) => x.name), ['Ada', 'Bo'])
+  chatsByBot.Bo.push(chat(21, { closed: true, lastActivityAt: ago(5) }))
+  assert.deepEqual(build({ ...quiet, chatsByBot }).bots.map((x) => x.name), ['Bo', 'Ada'])
+})
+
+test('a finished worker keeps its card for 30 minutes, then only counts', () => {
+  const at = (min: number) =>
+    chatOf(build({ workers: [worker(1, { creatorSessionId: id(1), state: 'succeeded', liveness: 'exited', completedAt: ago(min) })] }), 1)!
+  assert.equal(at(29).workers[0].status, 'done')
+  assert.equal(at(29).status, 'done')
+  assert.deepEqual([at(31).workers.length, at(31).finished, at(31).status], [0, 1, 'idle'])
+})
+
+test('a failed worker reads Failed, a stopped one Idle', () => {
+  const as = (state: string) => chatOf(build({ workers: [worker(1, { creatorSessionId: id(1), state, liveness: 'exited', completedAt: ago(3) })] }), 1)!
+  assert.equal(as('failed').status, 'failed')
+  assert.deepEqual([as('stopped').status, as('stopped').workers[0].word], ['idle', 'Stopped'])
+})
+
+test('links to workers Orca no longer lists count as finished on their item', () => {
+  const b = build({ itemsByBot: { Ada: [item(1, 'in_progress', { links: [link(7, 'completed'), link(8, 'stopped'), link(9, 'working')] })] } })
+  const card = chatOf(b, 1)!.items[0]
+  assert.deepEqual([card.finished, card.workers.length, card.status], [2, 1, 'working'])
+})
+
+test('a finished worker someone goes on with is live again; its older task is not', () => {
+  const b = build({
+    agents: [...panes, agent(50)],
+    workers: [
+      worker(2, { creatorSessionId: id(1), assigneeSessionId: id(50), state: 'succeeded', liveness: 'exited', completedAt: ago(60) }),
+      worker(1, { creatorSessionId: id(1), assigneeSessionId: id(50), state: 'succeeded', liveness: 'exited', completedAt: ago(200) })
+    ]
+  })
+  const home = chatOf(b, 1)!
+  assert.deepEqual(home.workers.map((w) => [w.id, w.status]), [['ctx_2', 'working']])
+  assert.equal(home.finished, 1)
+})
+
+test('a live worker whose turn is over is Idle', () => {
+  const b = build({
+    agents: [...panes, agent(50, { state: 'done' })],
+    workers: [worker(1, { creatorSessionId: id(1), assigneeSessionId: id(50) })]
+  })
+  assert.equal(chatOf(b, 1)!.workers[0].status, 'idle')
+})
+
+test('a worker whose bot cannot be found stays in Agents, once', () => {
+  const noPane = build({ workers: [worker(1, { creatorSessionId: id(777) })] })
+  assert.deepEqual(agentsOf(noPane).map((a) => [a.title, a.status]), [['Task 1', 'working']])
+  const withPane = build({ agents: [...panes, agent(50)], workers: [worker(1, { creatorSessionId: id(777), assigneeSessionId: id(50) })] })
+  assert.deepEqual(agentsOf(withPane).map((a) => a.title), ['Agent 50'])
+})
+
+test('Done lasts 30 minutes after the turn, then Idle; a failed turn reads Failed', () => {
+  const at = (min: number, outcomes = {}) => chatOf(build({ agents: [pane(20, 'Bo', { updatedAt: ago(min) })], outcomes }), 20)!.status
+  assert.equal(at(29), 'done')
+  assert.equal(at(31), 'idle')
+  assert.equal(at(60, { [id(20)]: { outcome: 'failure', at: ago(60) } }), 'failed')
+})
+
+test('a pane in a bot home that bot chats has not listed yet stays with the bot', () => {
+  const b = build({ agents: [...panes, pane(77, 'Ada', { state: 'working' })] })
+  assert.equal(chatOf(b, 77)!.title, 'New chat')
+  assert.deepEqual(agentsOf(b), [])
+})
+
+test('Windows paths match whatever their slashes and case', () => {
+  assert.equal(pathKey('C:\\Work\\Cart\\'), pathKey('c:/work/cart'))
+  assert.notEqual(pathKey('/w/Cart'), pathKey('/w/cart'))
+  const b = build({
+    workspaces: [{ id: 'win', kind: 'worktree', name: 'cart', project: 'shop', path: 'C:/Work/cart' }],
+    workers: [worker(1, { creatorSessionId: id(1), worktreeId: 'repo::C:\\Work\\cart' })]
+  })
+  assert.deepEqual(chatOf(b, 1)!.workers[0].open, { kind: 'workspace', workspaceId: 'win' })
+})
+
+test('pane keys name their session', () => {
+  assert.equal(sessionIdOfPane(`structured-agent-session-${id(3)}:abc`), id(3))
+  assert.equal(sessionIdOfPane('tab:leaf'), null)
+})

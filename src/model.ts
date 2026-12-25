@@ -1,0 +1,559 @@
+// Builds the board from what Orca reports. Pure: no IO, so every status rule is testable.
+import {
+  STATUS_RANK,
+  type AgentRow,
+  type Board,
+  type BotCard,
+  type ChatCard,
+  type ItemCard,
+  type OpenRequest,
+  type ProjectGroup,
+  type Status,
+  type WorkerCard
+} from './protocol'
+
+export type RawBot = { id: string; name: string; paused?: boolean }
+
+/** A row of `orca bot chats --all`. */
+export type RawChat = {
+  id: string
+  title?: string | null
+  lastActivityAt?: number | null
+  lastSaid?: string | null
+  home?: boolean
+  closed?: boolean
+}
+
+/** A row of `orca agent list`: one per open pane (chat or terminal agent). */
+export type RawAgent = {
+  orcaSessionId?: string | null
+  kind?: string
+  agent?: string | null
+  state?: string | null
+  worktreeId?: string | null
+  workspace?: string | null
+  repo?: string | null
+  title?: string | null
+  lastAssistantMessage?: string | null
+  updatedAt?: number | null
+  paneKey?: string | null
+}
+
+/** A row of the host's `workspace.list`. */
+export type RawWorkspace = {
+  id: string
+  kind: string
+  name: string
+  project?: string | null
+  path: string
+  hostId?: string | null
+}
+
+/** A supervised worker, joined with its Dispatch record and its task's title. */
+export type RawWorker = {
+  dispatchId: string
+  state?: string | null
+  liveness?: string | null
+  /** `<repoId>::<path>` or `folder:<id>`. */
+  worktreeId?: string | null
+  title?: string | null
+  /** The Dispatch record was read; without it nothing says who started this worker. */
+  known: boolean
+  /** The chat or agent that started it. */
+  creatorSessionId?: string | null
+  /** The worker that started it, when one did. */
+  creatorDispatchId?: string | null
+  /** The item it was started for, as Orca recorded it. */
+  originItemUid?: string | null
+  /** The worker's own agent. */
+  assigneeSessionId?: string | null
+  assigneePaneKey?: string | null
+  startedAt?: number | null
+  completedAt?: number | null
+}
+
+export type RawItemLink = { ref: string; state: string | null; name: string | null }
+
+/** An open work item. */
+export type RawItem = {
+  uid: string | null
+  number: number
+  title: string
+  status: string
+  /** The open question, for Needs you. */
+  question: string | null
+  /** What it waits for, for Waiting. */
+  waitFor: string | null
+  chatId: string | null
+  lastActivityAt: number | null
+  /** Its worker (dispatch) links. */
+  links: RawItemLink[]
+}
+
+/** The last outcome an `agent.status.changed` event reported for a session, when it failed. */
+export type Outcome = { outcome: string; at: number }
+
+export type BoardInputs = {
+  now: number
+  bots: RawBot[]
+  chatsByBot: Record<string, RawChat[]>
+  itemsByBot: Record<string, RawItem[]>
+  agents: RawAgent[]
+  workspaces: RawWorkspace[]
+  /** Newest first. */
+  workers: RawWorker[]
+  /** Workers Orca no longer lists, kept only to follow who started whom. */
+  lineage?: RawWorker[]
+  outcomes: Record<string, Outcome>
+  errors: string[]
+}
+
+/** Finished within this long reads as Done and keeps its card. */
+export const DONE_WINDOW_MS = 30 * 60_000
+
+const SUCCEEDED = new Set(['succeeded', 'completed'])
+const FAILED = new Set(['failed', 'abandoned'])
+const SETTLED = new Set([...SUCCEEDED, ...FAILED, 'stopped', 'cancelled', 'canceled'])
+
+const ITEM_WORD: Record<string, string> = {
+  needs_you: 'Needs you',
+  in_progress: 'In progress',
+  waiting: 'Waiting',
+  planned: 'Planned'
+}
+/** Which item keeps a worker that several items link. */
+const ITEM_ORDER = ['in_progress', 'needs_you', 'waiting', 'planned']
+
+export function isSettled(state: string | null | undefined): boolean {
+  return SETTLED.has(String(state ?? ''))
+}
+
+export function topStatus(statuses: Status[]): Status {
+  return statuses.reduce<Status>((best, s) => (STATUS_RANK[s] > STATUS_RANK[best] ? s : best), 'idle')
+}
+
+/** One spelling per path: Windows reports the same folder with either slash and any case. */
+export function pathKey(path: string): string {
+  const windows = /^[a-z]:[\\/]/i.test(path) || path.startsWith('\\\\')
+  const p = (windows ? path.replace(/\\/g, '/').toLowerCase() : path).replace(/\/+$/, '')
+  return p || path
+}
+
+/** `agent list` names a worktree `<repoId>::<path>`, a folder `folder:<id>`. */
+export function workspaceKeyOf(worktreeId: string | null | undefined): { path?: string; id?: string } {
+  if (!worktreeId) return {}
+  if (worktreeId.startsWith('folder:')) return { id: worktreeId }
+  const at = worktreeId.indexOf('::')
+  return at >= 0 ? { path: worktreeId.slice(at + 2) } : { id: worktreeId }
+}
+
+/** `structured-agent-session-<orcaSessionId>:<pane>` → the session id. */
+export function sessionIdOfPane(paneKey: string | null | undefined): string | null {
+  const m = /structured-agent-session-([0-9a-f-]{36})/i.exec(paneKey ?? '')
+  return m ? m[1].toLowerCase() : null
+}
+
+function clean(text: string | null | undefined, max = 240): string | null {
+  const t = String(text ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!t) return null
+  const chars = Array.from(t)
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : t
+}
+
+/** The last reply on one line; a bot's "nothing to say" marker is not a reply. */
+function reply(text: string | null | undefined): string | null {
+  const t = clean(text)
+  return t === 'NO_REPLY' ? null : t
+}
+
+function needsYouState(state: string | null | undefined): boolean {
+  return state === 'blocked' || state === 'waiting'
+}
+
+function maxTime(...values: Array<number | null | undefined>): number | null {
+  const known = values.filter((v): v is number => typeof v === 'number' && v > 0)
+  return known.length ? Math.max(...known) : null
+}
+
+const newest = (a: { at: number | null }, b: { at: number | null }) => (b.at ?? 0) - (a.at ?? 0)
+
+type WorkerView = {
+  /** Live and recent ones get a card; old ones only count as finished. */
+  phase: 'live' | 'recent' | 'old'
+  card: WorkerCard
+}
+
+type Ctx = {
+  inputs: BoardInputs
+  agentBySession: Map<string, RawAgent>
+  agentByPane: Map<string, RawAgent>
+  workspaceById: Map<string, RawWorkspace>
+  workspaceByPath: Map<string, RawWorkspace>
+  botByChat: Map<string, RawBot>
+}
+
+function workspaceOf(ctx: Ctx, worktreeId: string | null | undefined): RawWorkspace | undefined {
+  const key = workspaceKeyOf(worktreeId)
+  if (key.id) return ctx.workspaceById.get(key.id)
+  return key.path ? ctx.workspaceByPath.get(pathKey(key.path)) : undefined
+}
+
+function workspaceName(ws: RawWorkspace | undefined, worktreeId: string | null | undefined, fallback?: string | null): string | null {
+  // Every project's own checkout is called "main"; its project says which one.
+  if (ws) return /^(main|master)$/.test(ws.name) && ws.project ? `${ws.project} / ${ws.name}` : ws.name
+  return clean(fallback) ?? (workspaceKeyOf(worktreeId).path?.split(/[\\/]/).filter(Boolean).pop() || null)
+}
+
+const openWorkspace = (ws: RawWorkspace | undefined): OpenRequest | null =>
+  ws ? { kind: 'workspace', workspaceId: ws.id } : null
+
+/** The worker's own agent, found by session or pane, never by a workspace it may share. */
+function agentOfWorker(ctx: Ctx, w: RawWorker): RawAgent | undefined {
+  const session = w.assigneeSessionId ?? sessionIdOfPane(w.assigneePaneKey)
+  return (
+    (session ? ctx.agentBySession.get(session) : undefined) ??
+    (w.assigneePaneKey ? ctx.agentByPane.get(w.assigneePaneKey) : undefined)
+  )
+}
+
+/** One status for a session on its own, without its items and workers. */
+function ownStatus(ctx: Ctx, id: string, agent: RawAgent | undefined, at: number | null): { status: Status; why: string } {
+  const { now, outcomes } = ctx.inputs
+  if (needsYouState(agent?.state)) return { status: 'needs-you', why: 'Waiting for your answer' }
+  if (agent?.state === 'working') return { status: 'working', why: 'Replying now' }
+  const outcome = outcomes[id]
+  if (outcome?.outcome === 'failure' && (at === null || outcome.at >= at - 5_000)) {
+    return { status: 'failed', why: 'Last turn failed' }
+  }
+  if (agent?.state === 'done' && at !== null && now - at < DONE_WINDOW_MS) return { status: 'done', why: 'Finished recently' }
+  return { status: 'idle', why: agent ? 'Idle' : 'No open tab' }
+}
+
+/** `current`: this is its agent's newest Dispatch, so what the agent does now is about it. */
+function viewWorker(ctx: Ctx, w: RawWorker, current: boolean): WorkerView {
+  const found = agentOfWorker(ctx, w)
+  const agent = current ? found : undefined
+  const ws = workspaceOf(ctx, w.worktreeId ?? found?.worktreeId)
+  const card = (status: Status, word: string, at: number | null): WorkerCard => ({
+    id: w.dispatchId,
+    title: clean(w.title, 160) ?? clean(found?.title, 160) ?? 'Worker',
+    workspace: workspaceName(ws, w.worktreeId, found?.workspace),
+    status,
+    word,
+    at,
+    open: openWorkspace(ws)
+  })
+  const at = maxTime(agent?.updatedAt) ?? w.startedAt ?? null
+  // The agent's own state first: a person can go on with a worker after its task was reported done.
+  if (needsYouState(agent?.state)) return { phase: 'live', card: card('needs-you', 'Needs you', at) }
+  if (agent?.state === 'working') return { phase: 'live', card: card('working', 'Working', at) }
+
+  if (!isSettled(w.state) && w.liveness !== 'exited') {
+    // Its turn is over while its task is not: it waits on the chat that started it.
+    if (agent) return { phase: 'live', card: card('idle', 'Idle', at) }
+    if (w.liveness === 'live' || w.state === 'starting') return { phase: 'live', card: card('working', 'Working', at) }
+  }
+  const endedAt = w.completedAt ?? maxTime(agent?.updatedAt)
+  const phase = endedAt !== null && ctx.inputs.now - endedAt < DONE_WINDOW_MS ? 'recent' : 'old'
+  if (SUCCEEDED.has(String(w.state))) return { phase, card: card('done', 'Done', endedAt) }
+  if (FAILED.has(String(w.state))) return { phase, card: card('failed', 'Failed', endedAt) }
+  return { phase, card: card('idle', 'Stopped', endedAt) }
+}
+
+/** Follows who started whom up to a bot's chat. */
+function chatThatStarted(
+  ctx: Ctx,
+  worker: RawWorker,
+  byDispatch: Map<string, RawWorker>,
+  bySession: Map<string, RawWorker>
+): string | null {
+  const seen = new Set<string>()
+  let w: RawWorker | undefined = worker
+  while (w && !seen.has(w.dispatchId)) {
+    seen.add(w.dispatchId)
+    const session: string | null = w.creatorSessionId ?? null
+    if (session && ctx.botByChat.has(session)) return session
+    w = (w.creatorDispatchId ? byDispatch.get(w.creatorDispatchId) : undefined) ?? (session ? bySession.get(session) : undefined)
+  }
+  return null
+}
+
+type Placed = { workers: WorkerCard[]; live: boolean; finished: number }
+const nothing = (): Placed => ({ workers: [], live: false, finished: 0 })
+
+function place(into: Placed, view: WorkerView): void {
+  if (view.phase === 'old') into.finished++
+  else into.workers.push(view.card)
+  if (view.phase === 'live') into.live = true
+}
+
+/** A linked worker Orca's lists do not have: long finished, or running on another server. */
+function placeUnlisted(into: Placed, link: RawItemLink): void {
+  if (!link.state || isSettled(link.state)) {
+    into.finished++
+    return
+  }
+  const working = link.state === 'working' || link.state === 'running'
+  into.workers.push({
+    id: link.ref,
+    title: clean(link.name, 160) ?? 'Worker',
+    workspace: null,
+    status: working ? 'working' : 'idle',
+    word: working ? 'Working' : 'Idle',
+    at: null,
+    open: null
+  })
+  if (working) into.live = true
+}
+
+function itemCard(item: RawItem, key: string, placed: Placed, chatReplying: boolean, open: OpenRequest | null): ItemCard {
+  const status: Status =
+    item.status === 'needs_you'
+      ? 'needs-you'
+      : item.status === 'in_progress' && (placed.live || chatReplying)
+        ? 'working'
+        : 'idle'
+  const note = item.status === 'needs_you' ? item.question : item.status === 'waiting' ? item.waitFor : null
+  return {
+    id: key,
+    number: item.number,
+    title: clean(item.title, 200) ?? `Item ${item.number}`,
+    status,
+    word: ITEM_WORD[item.status] ?? clean(item.status.replace(/_/g, ' ')) ?? 'Open',
+    at: item.lastActivityAt,
+    note: clean(note, 400),
+    workers: placed.workers.sort(newest),
+    finished: placed.finished,
+    open
+  }
+}
+
+function whyOf(own: { status: Status; why: string }, status: Status, items: ItemCard[], workers: WorkerCard[]): string {
+  if (own.status === status) return own.why
+  const item = items.find((i) => i.status === status)
+  if (item) return `Item #${item.number}: ${item.word.toLowerCase()}`
+  const worker = [...workers, ...items.flatMap((i) => i.workers)].find((w) => w.status === status)
+  return worker ? `Worker: ${worker.word.toLowerCase()}` : own.why
+}
+
+export function buildBoard(inputs: BoardInputs): Board {
+  const agentBySession = new Map<string, RawAgent>()
+  const agentByPane = new Map<string, RawAgent>()
+  for (const a of inputs.agents) {
+    if (a.orcaSessionId) agentBySession.set(a.orcaSessionId, a)
+    if (a.paneKey) agentByPane.set(a.paneKey, a)
+  }
+  const workspaceById = new Map(inputs.workspaces.map((w) => [w.id, w]))
+  const workspaceByPath = new Map<string, RawWorkspace>()
+  for (const w of inputs.workspaces) {
+    if (!w.path) continue
+    const key = pathKey(w.path)
+    // The same path can exist on another host; this machine's wins.
+    if (!workspaceByPath.has(key) || !w.hostId || w.hostId === 'local') workspaceByPath.set(key, w)
+  }
+
+  // Which bot each chat is: by `bot chats`, then by the bot's home folder for panes it has not named yet.
+  const botByChat = new Map<string, RawBot>()
+  const botByFolder = new Map<string, RawBot>()
+  for (const bot of inputs.bots) {
+    for (const chat of inputs.chatsByBot[bot.name] ?? []) {
+      botByChat.set(chat.id, bot)
+      const folder = workspaceKeyOf(agentBySession.get(chat.id)?.worktreeId).id
+      if (folder) botByFolder.set(folder, bot)
+    }
+  }
+  for (const ws of inputs.workspaces) {
+    if (ws.kind !== 'folder' || botByFolder.has(ws.id)) continue
+    const bot = inputs.bots.find((b) => b.name === ws.name)
+    if (bot) botByFolder.set(ws.id, bot)
+  }
+  for (const a of inputs.agents) {
+    const folder = workspaceKeyOf(a.worktreeId).id
+    if (a.orcaSessionId && folder && !botByChat.has(a.orcaSessionId)) {
+      const bot = botByFolder.get(folder)
+      if (bot) botByChat.set(a.orcaSessionId, bot)
+    }
+  }
+  const ctx: Ctx = { inputs, agentBySession, agentByPane, workspaceById, workspaceByPath, botByChat }
+
+  // Items, by the workers they link and by their own id.
+  type Item = { key: string; raw: RawItem; placed: Placed }
+  const itemsByBot = new Map<string, Item[]>()
+  const byLink = new Map<string, Item[]>()
+  const byUid = new Map<string, Item>()
+  for (const bot of inputs.bots) {
+    const list = (inputs.itemsByBot[bot.name] ?? []).map((raw) => ({ key: `${bot.id}#${raw.number}`, raw, placed: nothing() }))
+    itemsByBot.set(bot.id, list)
+    for (const item of list) {
+      if (item.raw.uid) byUid.set(item.raw.uid, item)
+      for (const link of item.raw.links) byLink.set(link.ref, [...(byLink.get(link.ref) ?? []), item])
+    }
+  }
+  const itemOf = (w: RawWorker): Item | undefined => {
+    const linked = byLink.get(w.dispatchId)
+    if (!linked) return w.originItemUid ? byUid.get(w.originItemUid) : undefined
+    return (
+      linked.find((i) => i.raw.uid && i.raw.uid === w.originItemUid) ??
+      [...linked].sort(
+        (a, b) =>
+          ITEM_ORDER.indexOf(a.raw.status) - ITEM_ORDER.indexOf(b.raw.status) ||
+          (b.raw.lastActivityAt ?? 0) - (a.raw.lastActivityAt ?? 0)
+      )[0]
+    )
+  }
+
+  // Every worker goes to one place: its item, else the chat it came from, else Agents.
+  const byDispatch = new Map<string, RawWorker>()
+  const bySession = new Map<string, RawWorker>()
+  for (const w of [...inputs.workers, ...(inputs.lineage ?? [])]) {
+    if (!byDispatch.has(w.dispatchId)) byDispatch.set(w.dispatchId, w)
+    const session = w.assigneeSessionId ?? sessionIdOfPane(w.assigneePaneKey)
+    if (session && !bySession.has(session)) bySession.set(session, w)
+  }
+  const placedByChat = new Map<string, Placed>()
+  const orphans: WorkerView[] = []
+  const listed = new Set<string>()
+  const seenAgents = new Set<RawAgent>()
+  /** Agents that a bot's worker card stands for. */
+  const claimed = new Set<RawAgent>()
+  for (const w of inputs.workers) {
+    if (listed.has(w.dispatchId)) continue
+    listed.add(w.dispatchId)
+    const agent = agentOfWorker(ctx, w)
+    // Newest first: the first Dispatch of an agent is its current one.
+    const current = !!agent && !seenAgents.has(agent)
+    if (agent) seenAgents.add(agent)
+    const view = viewWorker(ctx, w, current)
+    const item = itemOf(w)
+    const chatId = item ? null : chatThatStarted(ctx, w, byDispatch, bySession)
+    if (item) place(item.placed, view)
+    else if (chatId) {
+      const placed = placedByChat.get(chatId) ?? nothing()
+      placedByChat.set(chatId, placed)
+      place(placed, view)
+    } else {
+      // Its agent, if it has one, shows by itself below.
+      if (!agent && (view.phase === 'live' || (view.phase === 'recent' && w.known))) orphans.push(view)
+      continue
+    }
+    if (agent && current) claimed.add(agent)
+  }
+  for (const list of itemsByBot.values()) {
+    for (const item of list) {
+      for (const link of item.raw.links) if (!listed.has(link.ref)) placeUnlisted(item.placed, link)
+    }
+  }
+
+  const bots = inputs.bots.map((bot): BotCard => {
+    const chats = [...(inputs.chatsByBot[bot.name] ?? [])]
+    const ids = new Set(chats.map((c) => c.id))
+    // Panes in the bot's home that `bot chats` has not named yet (a chat started a moment ago).
+    for (const [session, owner] of botByChat) {
+      if (owner.id === bot.id && !ids.has(session)) {
+        chats.push({ id: session, title: 'New chat' })
+        ids.add(session)
+      }
+    }
+    const itemsByChat = new Map<string, Item[]>()
+    const homeId = chats.find((c) => c.home && !c.closed)?.id ?? chats.find((c) => c.home)?.id ?? null
+    for (const item of itemsByBot.get(bot.id) ?? []) {
+      let id = item.raw.chatId && ids.has(item.raw.chatId) ? item.raw.chatId : homeId
+      if (!id) {
+        // An item whose chat Orca does not list still has to show somewhere.
+        id = item.raw.chatId ?? `items:${bot.id}`
+        chats.push({ id, title: item.raw.chatId ? 'Chat' : 'Items' })
+        ids.add(id)
+      }
+      itemsByChat.set(id, [...(itemsByChat.get(id) ?? []), item])
+    }
+
+    const cards: ChatCard[] = []
+    for (const chat of chats) {
+      const agent = agentBySession.get(chat.id)
+      const placed = placedByChat.get(chat.id) ?? nothing()
+      const chatItems = itemsByChat.get(chat.id) ?? []
+      if (!agent && !chatItems.length && !placed.workers.length) continue
+      const at = maxTime(agent?.updatedAt, chat.lastActivityAt)
+      const own = ownStatus(ctx, chat.id, agent, at)
+      const open: OpenRequest | null = chat.id.startsWith('items:') ? null : { kind: 'bot-chat', bot: bot.name, chatId: chat.id }
+      const items = chatItems
+        .map((i) => itemCard(i.raw, i.key, i.placed, agent?.state === 'working', open))
+        .sort(newest)
+      const workers = placed.workers.sort(newest)
+      const status = topStatus([
+        own.status,
+        ...workers.map((w) => w.status),
+        ...items.flatMap((i) => [i.status, ...i.workers.map((w) => w.status)])
+      ])
+      cards.push({
+        id: chat.id,
+        title: chat.home ? 'Home' : (clean(chat.title, 160) ?? 'New chat'),
+        status,
+        why: whyOf(own, status, items, workers),
+        at,
+        preview: reply(chat.lastSaid ?? agent?.lastAssistantMessage),
+        items,
+        workers,
+        finished: placed.finished,
+        open
+      })
+    }
+    cards.sort(newest)
+    return {
+      id: bot.id,
+      name: bot.name,
+      paused: !!bot.paused,
+      status: topStatus(cards.map((c) => c.status)),
+      chats: cards,
+      at: maxTime(...cards.map((c) => c.at), ...chats.map((c) => c.lastActivityAt))
+    }
+  })
+  bots.sort(newest)
+
+  const groups = new Map<string, ProjectGroup>()
+  const add = (project: string | null | undefined, row: AgentRow): void => {
+    const name = project || row.workspace || 'Other'
+    const group = groups.get(name) ?? { id: name, name, status: 'idle' as Status, agents: [], at: null }
+    group.agents.push(row)
+    groups.set(name, group)
+  }
+  for (const a of inputs.agents) {
+    const id = a.orcaSessionId ?? a.paneKey
+    if (!id || claimed.has(a) || (a.orcaSessionId && botByChat.has(a.orcaSessionId))) continue
+    const ws = workspaceOf(ctx, a.worktreeId)
+    const at = maxTime(a.updatedAt)
+    add(ws?.project ?? a.repo ?? (ws?.kind === 'folder' ? 'Folders' : null), {
+      id,
+      title: clean(a.title, 160) ?? clean(ws?.name) ?? 'Agent',
+      ...ownStatus(ctx, id, a, at),
+      at,
+      preview: reply(a.lastAssistantMessage),
+      workspace: ws?.name ?? a.workspace ?? null,
+      open: openWorkspace(ws)
+    })
+  }
+  for (const { card } of orphans) {
+    const ws = card.open?.kind === 'workspace' ? workspaceById.get(card.open.workspaceId) : undefined
+    add(ws?.project, {
+      id: card.id,
+      title: card.title,
+      status: card.status,
+      why: `Worker: ${card.word.toLowerCase()}`,
+      at: card.at,
+      preview: null,
+      workspace: card.workspace,
+      open: card.open
+    })
+  }
+  const projects = [...groups.values()].map((g) => {
+    g.agents.sort(newest)
+    g.status = topStatus(g.agents.map((a) => a.status))
+    g.at = maxTime(...g.agents.map((a) => a.at))
+    return g
+  })
+  projects.sort(newest)
+
+  return { at: inputs.now, bots, projects, errors: inputs.errors }
+}
