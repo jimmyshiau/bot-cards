@@ -1,3 +1,5 @@
+<img src="media/logo.png" alt="" width="64" height="64">
+
 # Bot Cards
 
 An Orca sidebar panel with one card per bot. Inside each card are the bot's chats, the open work items
