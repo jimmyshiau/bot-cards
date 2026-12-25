@@ -111,6 +111,8 @@ export type BoardInputs = {
 
 /** Finished within this long reads as Done and keeps its card. */
 export const DONE_WINDOW_MS = 30 * 60_000
+/** Older workers an item in Needs you still shows, so that you can get to the workspaces you have to review. */
+export const REVIEW_CARDS = 4
 
 const SUCCEEDED = new Set(['succeeded', 'completed'])
 const FAILED = new Set(['failed', 'abandoned'])
@@ -330,19 +332,38 @@ function firstOf<T, R>(all: T[], pick: (one: T) => R | null | undefined): R | nu
   return null
 }
 
-type Placed = { workers: WorkerCard[]; live: boolean; finished: number }
-const nothing = (): Placed => ({ workers: [], live: false, finished: 0 })
+/** `old`: finished longer ago, in `finished` too. */
+type Placed = { workers: WorkerCard[]; old: WorkerCard[]; live: boolean; finished: number }
+const nothing = (): Placed => ({ workers: [], old: [], live: false, finished: 0 })
 
 function place(into: Placed, view: WorkerView): void {
-  if (view.phase === 'old') into.finished++
-  else into.workers.push(view.card)
+  if (view.phase === 'old') {
+    into.finished++
+    into.old.push(view.card)
+  } else into.workers.push(view.card)
   if (view.phase === 'live') into.live = true
 }
 
-/** A linked worker Orca's lists do not have: long finished, or running on another server. */
-function placeUnlisted(into: Placed, link: RawItemLink): void {
+/** Brings back the newest old worker of each workspace that no other card opens. */
+function keepForReview(placed: Placed): void {
+  const workspaceIn = (card: WorkerCard) => (card.open?.kind === 'workspace' ? card.open.workspaceId : null)
+  const shown = new Set(placed.workers.map(workspaceIn))
+  let kept = 0
+  for (const card of placed.old.sort(newest)) {
+    const workspace = workspaceIn(card)
+    if (!workspace || shown.has(workspace)) continue
+    if (kept++ === REVIEW_CARDS) return
+    shown.add(workspace)
+    placed.workers.push(card)
+    placed.finished--
+  }
+}
+
+/** A linked worker Orca's lists do not have: long finished, or running on another server. `seen`: when they had it. */
+function placeUnlisted(into: Placed, link: RawItemLink, seen: WorkerCard | null): void {
   if (!link.state || isSettled(link.state)) {
     into.finished++
+    if (seen) into.old.push(seen)
     return
   }
   const working = link.state === 'working' || link.state === 'running'
@@ -360,6 +381,7 @@ function placeUnlisted(into: Placed, link: RawItemLink): void {
 }
 
 function itemCard(item: RawItem, key: string, placed: Placed, chatReplying: boolean, open: OpenRequest | null): ItemCard {
+  if (item.status === 'needs_you') keepForReview(placed)
   const status: Status =
     item.status === 'needs_you'
       ? 'needs-you'
@@ -534,7 +556,8 @@ export function buildBoard(inputs: BoardInputs): Board {
         const key = workerOf(link.ref)
         if (placedWorkers.has(key)) continue
         placedWorkers.add(key)
-        placeUnlisted(item.placed, link)
+        const tasks = [...(tasksOf.get(key) ?? [])].sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))
+        placeUnlisted(item.placed, link, tasks.length ? viewWorker(ctx, tasks[0], false).card : null)
       }
     }
   }

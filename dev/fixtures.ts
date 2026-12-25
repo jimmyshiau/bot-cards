@@ -64,7 +64,7 @@ function sampleInputs(now: number): BoardInputs {
         item(8, 11, 'in_progress', '修正手機結帳頁面在日圓、台幣與美元之間切換時金額顯示不一致的問題', 2, { links: link('w5', 'w6') })
       ],
       Release: [
-        item(12, 20, 'needs_you', 'Release notes for 2.5', 14, { question: 'Who gets the notes? (+1 more)', questionEvent: 'e12' })
+        item(12, 20, 'needs_you', 'Release notes for 2.5', 14, { question: 'Who gets the notes? (+1 more)', questionEvent: 'e12', links: link('w9') })
       ]
     },
     agents: [
@@ -74,7 +74,7 @@ function sampleInputs(now: number): BoardInputs {
       agent(50, 'cart-rounding', 'working', 0.5), agent(51, '結帳金額修正與多幣別測試', 'working', 1), agent(52, 'checkout-e2e', 'blocked', 2)
     ],
     workspaces: [
-      ...['cart-rounding', '結帳金額修正與多幣別測試', 'checkout-e2e', 'cart-review', 'photo-shrink', 'signing', 'branches'].map((name) => ({ id: name, kind: 'worktree', name, project: 'web-shop', path: `/w/${name}` }))
+      ...['cart-rounding', '結帳金額修正與多幣別測試', 'checkout-e2e', 'cart-review', 'photo-shrink', 'signing', 'branches', 'release-notes'].map((name) => ({ id: name, kind: 'worktree', name, project: 'web-shop', path: `/w/${name}` }))
     ],
     workers: [
       { ...live('w1', 1, 50, 'cart-rounding', 'Fix the rounding and add a test per currency', 9), followUpOf: 'w0' },
@@ -85,6 +85,7 @@ function sampleInputs(now: number): BoardInputs {
       live('w5', 11, 51, '結帳金額修正與多幣別測試', '逐一檢查日圓、台幣、美元與歐元的四捨五入規則，並為每一種幣別補上自動化測試', 20),
       live('w6', 11, 52, 'checkout-e2e', '在實體手機上跑一次完整的結帳流程並附上截圖', 16),
       ended('w7', 21, 'signing', 'Find out why signing stops', 21, 'failed'),
+      ended('w9', 20, 'release-notes', 'Write the release notes', 95),
       live('w8', 31, null, 'branches', 'List merged branches', 8)
     ],
     outcomes: {},

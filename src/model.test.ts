@@ -415,3 +415,49 @@ test('pane keys name their session', () => {
   assert.equal(sessionIdOfPane(`structured-agent-session-${id(3)}:abc`), id(3))
   assert.equal(sessionIdOfPane('tab:leaf'), null)
 })
+
+/** An item with finished workers: `[number, workspace, minutes since it ended]`. */
+function review(status: string, ended: Array<[number, string, number]>, more: Partial<BoardInputs> = {}) {
+  const names = ['cart', 'a', 'b', 'c', 'd', 'e']
+  const b = build({
+    itemsByBot: { Ada: [item(1, status, { links: ended.map(([n]) => link(n, 'completed')) })] },
+    workspaces: names.map((name) => ({ id: `ws-${name}`, kind: 'worktree', name, project: 'shop', path: `/w/${name}` })),
+    workers: ended.map(([n, ws, min]) => worker(n, { state: 'succeeded', liveness: 'exited', worktreeId: `repo::/w/${ws}`, creatorSessionId: id(1), startedAt: ago(min + 5), completedAt: ago(min) })),
+    ...more
+  })
+  const card = chatOf(b, 1)!.items[0]
+  return { ids: card.workers.map((w) => w.id), finished: card.finished, card, chat: chatOf(b, 1)! }
+}
+
+test('an item in Needs you keeps an old finished worker, which opens its workspace; other items do not', () => {
+  const { ids, finished, card, chat } = review('needs_you', [[1, 'cart', 600]])
+  assert.deepEqual([ids, finished, card.status, chat.status], [['ctx_1'], 0, 'needs-you', 'needs-you'])
+  assert.deepEqual([card.workers[0].word, card.workers[0].open], ['Done', { kind: 'workspace', workspaceId: 'ws-cart' }])
+  // Also once it is answered: the 30 minutes count again.
+  for (const status of ['in_progress', 'waiting', 'planned']) {
+    const other = review(status, [[1, 'cart', 600], [2, 'a', 10]])
+    assert.deepEqual([other.ids, other.finished], [['ctx_2'], 1], status)
+  }
+})
+
+test('for review, one card per workspace: its newest worker', () => {
+  const two = review('needs_you', [[1, 'cart', 600], [2, 'cart', 90]])
+  assert.deepEqual([two.ids, two.finished], [['ctx_2'], 1])
+  // One that has its card anyway leads there already.
+  const recent = review('needs_you', [[1, 'cart', 600], [2, 'cart', 10], [3, 'a', 50]])
+  assert.deepEqual([recent.ids, recent.finished], [['ctx_2', 'ctx_3'], 1])
+})
+
+test('for review, at most four older workspaces, newest first; one that is gone only counts', () => {
+  const five = review('needs_you', [[1, 'a', 500], [2, 'b', 100], [3, 'c', 300], [4, 'd', 200], [5, 'e', 400], [6, 'e', 450]])
+  assert.deepEqual([five.ids, five.finished], [['ctx_2', 'ctx_4', 'ctx_3', 'ctx_5'], 2])
+  const gone = review('needs_you', [[1, 'removed', 500]])
+  assert.deepEqual([gone.ids, gone.finished], [[], 1])
+})
+
+test('for review, a worker Orca no longer lists still leads to its workspace', () => {
+  const old = worker(1, { state: 'succeeded', liveness: 'exited', completedAt: ago(600) })
+  const card = (status: string) => review(status, [[1, 'cart', 600]], { workers: [], lineage: [old] })
+  assert.deepEqual([card('needs_you').ids, card('needs_you').finished], [['ctx_1'], 0])
+  assert.deepEqual([card('in_progress').ids, card('in_progress').finished], [[], 1])
+})

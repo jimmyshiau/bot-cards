@@ -65,7 +65,8 @@ their levels, colors and look, how a Mac's memory is counted, how the GPU is rea
   question.
 - **Workers** sit in the item they are linked to (or were started for), else under the chat that started
   them. A worker started by a worker goes under the same chat. 30 minutes after it ends, a worker's card
-  becomes part of "N finished". A worker given follow-up tasks has one card, about its newest task.
+  becomes part of "N finished". An item that needs you keeps the newest finished worker of each workspace, at most 4
+  older ones, so that you can get to what you have to review. A worker given follow-up tasks has one card, about its newest task.
 
 Agents no bot started are not shown, nor is a worker whose bot cannot be found.
 

@@ -249,3 +249,23 @@ test('times and mascots', () => {
   assert.equal(mascotFileFor('M1', files), 'M1-Rn-rG_Np.webp')
   assert.equal(mascotFileFor('../x', files), null)
 })
+
+test('an old worker is asked for its title only for an item in Needs you', async () => {
+  for (const status of ['needs_you', 'in_progress']) {
+    const o = fakeOrca()
+    const run = async (args: string[]) => {
+      const out = await o.run(args)
+      if (args[1] === 'item') for (const row of out.items) Object.assign(row, { status, links: [{ kind: 'dispatch', ref: 'ctx_0', state: 'completed' }] })
+      if (args[1] === 'task-list') out.tasks.push({ id: 'task_0', title: 'Old work' })
+      return out
+    }
+    o.workerState = 'succeeded'
+    o.now += 24 * 3600_000 * 60
+    const r = createReader({ run: run as any, workspaces: async () => [], now: () => o.now })
+    for (let i = 0; i < 4; i++) {
+      await r.read()
+      o.now += 3000
+    }
+    assert.equal(o.count('orchestration task-list'), status === 'needs_you' ? 1 : 0, status)
+  }
+})

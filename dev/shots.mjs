@@ -198,6 +198,9 @@ try {
     for (const cls of ['.row', 'button.item-title', '.item .chat-open', 'button.worker-main']) await js(`document.querySelector('${cls}').click()`)
     const opened = await js('window.opened.map(o=>o.kind)')
     check('a chat, an item title and its bubble open a chat, a worker its workspace', opened.join() === 'bot-chat,bot-chat,bot-chat,workspace', opened)
+    const tips = await js(`[...document.querySelectorAll('button.worker-main')].map(e=>e.title.split('\\n').at(-1)===\`Opens the workspace “\${e.querySelector('.ws').textContent}”\`)`)
+    check('a worker’s tooltip names the workspace it opens', tips.length > 0 && tips.every(Boolean), tips)
+    check('a question keeps its old worker', (await js(`document.querySelector('.item:has([data-ask$="e12"]) .worker .ws')?.textContent`)) === 'release-notes')
     check('no button sits inside another', (await js(`document.querySelectorAll('button button').length`)) === 0)
 
   }

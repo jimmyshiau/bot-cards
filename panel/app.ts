@@ -380,7 +380,7 @@ function workerCard(w: WorkerCard): string {
     key,
     w.open,
     'worker-main',
-    tip(w.title, w.word, w.at),
+    tip(w.title, w.word, w.at) + (w.open && w.workspace ? esc(`\nOpens the workspace “${w.workspace}”`) : ''),
     `<span class="line1">${dot(w.status)}<span class="ws">${esc(w.workspace ?? 'Worker')}</span>${state(w.status, w.word)}${when(w.at)}</span>` +
       `<span class="worker-title">${esc(w.title)}</span>`
   )

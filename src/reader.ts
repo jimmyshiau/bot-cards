@@ -266,11 +266,15 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
 
     // Titles come per run. A task with none yet is asked for at once, then once a minute.
     const runs = new Map<string, string[]>()
+    // An item in Needs you shows its old workers too.
+    const asking = [...items.values()].flatMap((entry) => entry.value).filter((item) => item.status === 'needs_you')
+    const asked = new Set(asking.flatMap((item) => [item.uid, ...item.links.map((link) => link.ref)]))
     for (const row of rows) {
       const entry = dispatches.get(row.dispatchId)
       if (!row.taskId || titles.has(row.taskId) || !entry?.runId) continue
       const ended = entry.record?.completedAt
-      const shown = ended ? now - ended < 30 * 60_000 : row.liveness === 'live'
+      const review = asked.has(row.dispatchId) || (!!entry.record?.originItemUid && asked.has(entry.record.originItemUid))
+      const shown = review || (ended ? now - ended < 30 * 60_000 : row.liveness === 'live')
       if (shown && now - (titlesAskedAt.get(row.taskId) ?? -Infinity) >= RETRY_MS) runs.set(entry.runId, [...(runs.get(entry.runId) ?? []), row.taskId])
     }
     await Promise.all(
