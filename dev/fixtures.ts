@@ -12,19 +12,19 @@ export function sampleBoard(now: number): Board {
   const pane = (n: number, bot: string, state: string, min: number): RawAgent => ({
     orcaSessionId: id(n), state, worktreeId: `folder:${bot}`, workspace: bot, updatedAt: ago(min)
   })
-  const agent = (n: number, ws: string, state: string, min: number, title = '', said: string | null = null): RawAgent => ({
-    orcaSessionId: id(n), state, worktreeId: `r::/w/${ws}`, title, updatedAt: ago(min), lastAssistantMessage: said
+  const agent = (n: number, ws: string, state: string, min: number): RawAgent => ({
+    orcaSessionId: id(n), state, worktreeId: `r::/w/${ws}`, updatedAt: ago(min)
   })
   const item = (n: number, chatN: number, status: string, title: string, min: number, extra: Partial<RawItem> = {}): RawItem => ({
     uid: `u${n}`, number: n, title, status, question: null, waitFor: null, chatId: id(chatN), lastActivityAt: ago(min), links: [], ...extra
   })
   const link = (...refs: string[]) => refs.map((ref) => ({ ref, state: ref.startsWith('old') ? 'completed' : null, name: null }))
   const live = (ref: string, from: number, as: number | null, ws: string, title: string, min: number): RawWorker => ({
-    dispatchId: ref, state: 'ready', liveness: 'live', worktreeId: `r::/w/${ws}`, title, known: true,
+    dispatchId: ref, state: 'ready', liveness: 'live', worktreeId: `r::/w/${ws}`, title,
     creatorSessionId: id(from), assigneeSessionId: as === null ? null : id(as), startedAt: ago(min)
   })
   const ended = (ref: string, from: number, ws: string, title: string, min: number, state = 'succeeded'): RawWorker => ({
-    dispatchId: ref, state, liveness: 'exited', worktreeId: `r::/w/${ws}`, title, known: true, creatorSessionId: id(from), completedAt: ago(min)
+    dispatchId: ref, state, liveness: 'exited', worktreeId: `r::/w/${ws}`, title, creatorSessionId: id(from), completedAt: ago(min)
   })
   const quiet = ['Backup keeper', 'Calendar', 'Changelog', 'Design review', 'Inbox', 'Invoices', 'Library', 'Metrics', 'Newsletter', 'Research', 'Translations', '會議記錄']
 
@@ -62,14 +62,10 @@ export function sampleBoard(now: number): Board {
       pane(1, 'Harbor', 'working', 0.2), pane(2, 'Harbor', 'done', 48), pane(3, 'Harbor', 'done', 190),
       pane(10, '客服小幫手', 'done', 6), pane(11, '客服小幫手', 'done', 40), pane(20, 'Release', 'done', 14), pane(21, 'Release', 'done', 25), pane(30, 'Tidy', 'done', 300),
       ...quiet.slice(0, 11).map((name, i) => pane(100 + i, name, 'done', 400 + i * 700)),
-      agent(50, 'cart-rounding', 'working', 0.5), agent(51, '結帳金額修正與多幣別測試', 'working', 1), agent(52, 'checkout-e2e', 'blocked', 2),
-      agent(60, 'search', 'working', 1, 'Try a faster search index', 'The new index answers in 40 ms. Measuring memory next.'),
-      agent(61, 'search', 'done', 260, 'Read the search docs', 'Here is a summary of the three options.'),
-      agent(62, 'notes', 'done', 11, '整理上個月的使用者訪談筆記並歸納出最常被提到的五個需求與改善建議', '已整理完成，共 14 份訪談。')
+      agent(50, 'cart-rounding', 'working', 0.5), agent(51, '結帳金額修正與多幣別測試', 'working', 1), agent(52, 'checkout-e2e', 'blocked', 2)
     ],
     workspaces: [
-      ...['cart-rounding', '結帳金額修正與多幣別測試', 'checkout-e2e', 'cart-review', 'photo-shrink', 'signing', 'branches', 'search'].map((name) => ({ id: name, kind: 'worktree', name, project: 'web-shop', path: `/w/${name}` })),
-      { id: 'notes', kind: 'worktree', name: 'main', project: 'notes', path: '/w/notes' }
+      ...['cart-rounding', '結帳金額修正與多幣別測試', 'checkout-e2e', 'cart-review', 'photo-shrink', 'signing', 'branches'].map((name) => ({ id: name, kind: 'worktree', name, project: 'web-shop', path: `/w/${name}` }))
     ],
     workers: [
       live('w1', 1, 50, 'cart-rounding', 'Fix the rounding and add a test per currency', 9),

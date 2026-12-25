@@ -11,7 +11,6 @@ const board: Board = {
     { id: 'a', name: 'A', paused: false, status: 'working', chats: [chat('1', 'working'), chat('2', 'idle')], at: 0 },
     { id: 'b', name: 'B', paused: false, status: 'idle', chats: [], at: 0 }
   ],
-  projects: [],
   errors: []
 }
 
@@ -36,8 +35,8 @@ test('filters and folds toggle', () => {
 })
 
 test('small words', () => {
-  assert.equal(summary(board.bots[0].chats, 'chat'), '2 chats · 1 working')
-  assert.equal(summary([], 'chat'), 'no open chats')
+  assert.equal(summary(board.bots[0].chats), '2 chats · 1 working')
+  assert.equal(summary([]), 'no open chats')
   assert.equal(initials('Daily report'), 'DR')
   assert.equal(initials('日報'), '日報')
   assert.equal(timeAgo(0, 1), '')

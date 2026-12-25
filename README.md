@@ -11,8 +11,8 @@ by ClayGao (MIT). See [LICENSE](LICENSE).
 
 ## What it shows
 
-- **Filters:** Working, Needs you, Done, Idle, Failed. Counts are chats plus standalone agents; items and
-  workers inside a chat are not counted again. With no filter on, everything shows. The first open has
+- **Filters:** Working, Needs you, Done, Idle, Failed. Counts are bot chats; items and workers
+  inside a chat are not counted again. With no filter on, everything shows. The first open has
   Working, Needs you and Done on. The choice and folded cards are remembered.
 - **Bots**, newest chat activity first. A chat takes the strongest status among itself, its items and its
   workers: Needs you, Working, Failed, Done, Idle.
@@ -21,9 +21,10 @@ by ClayGao (MIT). See [LICENSE](LICENSE).
 - **Workers** sit in the item they are linked to (or were started for), else under the chat that started
   them. A worker started by a worker goes under the same chat. 30 minutes after it ends, a worker's card
   becomes part of "N finished".
-- **Agents:** the ones no bot started, and any worker whose bot cannot be found.
 
-Click a chat to open it, an item to open its chat, a worker or agent to open its workspace.
+Agents no bot started are not shown, nor is a worker whose bot cannot be found.
+
+Click a chat to open it, an item to open its chat, a worker to open its workspace.
 
 ## Access
 

@@ -78,30 +78,9 @@ export type BotCard = {
   at: number | null
 }
 
-/** An agent no bot started. */
-export type AgentRow = {
-  id: string
-  title: string
-  status: Status
-  why: string
-  at: number | null
-  preview: string | null
-  workspace: string | null
-  open: OpenRequest | null
-}
-
-export type ProjectGroup = {
-  id: string
-  name: string
-  status: Status
-  agents: AgentRow[]
-  at: number | null
-}
-
 export type Board = {
   at: number
   bots: BotCard[]
-  projects: ProjectGroup[]
   /** Sources that failed this round; the rest of the board is still current. */
   errors: string[]
 }

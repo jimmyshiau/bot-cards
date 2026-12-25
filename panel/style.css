@@ -249,7 +249,6 @@ main {
 .ttl,
 .ws,
 .sum,
-.where,
 .preview {
   min-width: 0;
   white-space: nowrap;
@@ -257,7 +256,7 @@ main {
   text-overflow: ellipsis;
 }
 
-/* One card per bot and project */
+/* One card per bot */
 .card {
   margin: 0 0 6px;
   border: 1px solid var(--line);
@@ -332,15 +331,11 @@ button.row:hover {
   height: 100%;
   object-fit: cover;
 }
-.card.project .avatar {
-  border: 1px solid var(--line);
-  background: transparent;
-}
 .card-body {
   padding-bottom: 6px;
 }
 
-/* A chat or agent: title line and last reply. Its dot sits under the middle of the picture. */
+/* A chat: title line and last reply. Its dot sits under the middle of the picture. */
 .row {
   display: flex;
   align-items: baseline;
@@ -351,10 +346,6 @@ button.row:hover {
 .ttl {
   flex: 1;
   font-size: 12px;
-}
-.where {
-  font: 10.5px/1.35 var(--mono);
-  color: var(--muted);
 }
 .preview {
   font-size: 11px;

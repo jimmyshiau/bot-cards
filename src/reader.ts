@@ -68,7 +68,7 @@ type Dispatch = {
   at: number
   tries: number
   /** Null when the last read failed. */
-  record: Omit<RawWorker, 'dispatchId' | 'state' | 'liveness' | 'worktreeId' | 'title' | 'known'> | null
+  record: Omit<RawWorker, 'dispatchId' | 'state' | 'liveness' | 'worktreeId' | 'title'> | null
   runId: string | null
 }
 
@@ -194,7 +194,7 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
       const [recent, active, ...open] = await Promise.all([
         workerList(),
         workerList('--terminal-state', 'active'),
-        // Finished workers whose tab is still open: without them an old one would look like nobody's agent.
+        // Finished workers whose tab is still open: someone can go on with one long after it left the newest 100.
         ...(keptDue ? ['retained', 'reclaimable'].map((s) => workerList('--terminal-state', s)) : [])
       ])
       if (keptDue) kept = { at: now, value: open.flat() }
@@ -235,7 +235,7 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
         completedAt: own ? parseTime(d.completed_at) : null
       }
     } catch {
-      // Tried again later; until then the worker shows without its starter.
+      // Tried again later; until then only an item that links it can show it.
     }
   }
 
@@ -283,12 +283,11 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
         liveness: row.liveness,
         worktreeId: row.worktreeId,
         title: row.taskId ? titles.get(row.taskId) : null,
-        known: !!entry?.record,
         ...entry?.record
       }
     })
     for (const w of workers) {
-      if (!w.known) continue
+      if (!dispatches.get(w.dispatchId)?.record) continue
       lineage.delete(w.dispatchId)
       lineage.set(w.dispatchId, w)
     }

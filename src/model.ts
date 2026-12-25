@@ -1,13 +1,11 @@
 // Builds the board from what Orca reports. Pure: no IO, so every status rule is testable.
 import {
   STATUS_RANK,
-  type AgentRow,
   type Board,
   type BotCard,
   type ChatCard,
   type ItemCard,
   type OpenRequest,
-  type ProjectGroup,
   type Status,
   type WorkerCard
 } from './protocol'
@@ -32,7 +30,6 @@ export type RawAgent = {
   state?: string | null
   worktreeId?: string | null
   workspace?: string | null
-  repo?: string | null
   title?: string | null
   lastAssistantMessage?: string | null
   updatedAt?: number | null
@@ -57,8 +54,6 @@ export type RawWorker = {
   /** `<repoId>::<path>` or `folder:<id>`. */
   worktreeId?: string | null
   title?: string | null
-  /** The Dispatch record was read; without it nothing says who started this worker. */
-  known: boolean
   /** The chat or agent that started it. */
   creatorSessionId?: string | null
   /** The worker that started it, when one did. */
@@ -404,7 +399,7 @@ export function buildBoard(inputs: BoardInputs): Board {
     )
   }
 
-  // Every worker goes to one place: its item, else the chat it came from, else Agents.
+  // Every worker goes to one place: its item, else the chat it came from. With neither it is not drawn.
   const byDispatch = new Map<string, RawWorker>()
   const bySession = new Map<string, RawWorker>()
   for (const w of [...inputs.workers, ...(inputs.lineage ?? [])]) {
@@ -413,11 +408,8 @@ export function buildBoard(inputs: BoardInputs): Board {
     if (session && !bySession.has(session)) bySession.set(session, w)
   }
   const placedByChat = new Map<string, Placed>()
-  const orphans: WorkerView[] = []
   const listed = new Set<string>()
   const seenAgents = new Set<RawAgent>()
-  /** Agents that a bot's worker card stands for. */
-  const claimed = new Set<RawAgent>()
   for (const w of inputs.workers) {
     if (listed.has(w.dispatchId)) continue
     listed.add(w.dispatchId)
@@ -429,16 +421,11 @@ export function buildBoard(inputs: BoardInputs): Board {
     const item = itemOf(w)
     const chatId = item ? null : chatThatStarted(ctx, w, byDispatch, bySession)
     if (item) place(item.placed, view)
-    else if (chatId) {
+    if (chatId) {
       const placed = placedByChat.get(chatId) ?? nothing()
       placedByChat.set(chatId, placed)
       place(placed, view)
-    } else {
-      // Its agent, if it has one, shows by itself below.
-      if (!agent && (view.phase === 'live' || (view.phase === 'recent' && w.known))) orphans.push(view)
-      continue
     }
-    if (agent && current) claimed.add(agent)
   }
   for (const list of itemsByBot.values()) {
     for (const item of list) {
@@ -512,48 +499,5 @@ export function buildBoard(inputs: BoardInputs): Board {
   })
   bots.sort(newest)
 
-  const groups = new Map<string, ProjectGroup>()
-  const add = (project: string | null | undefined, row: AgentRow): void => {
-    const name = project || row.workspace || 'Other'
-    const group = groups.get(name) ?? { id: name, name, status: 'idle' as Status, agents: [], at: null }
-    group.agents.push(row)
-    groups.set(name, group)
-  }
-  for (const a of inputs.agents) {
-    const id = a.orcaSessionId ?? a.paneKey
-    if (!id || claimed.has(a) || (a.orcaSessionId && botByChat.has(a.orcaSessionId))) continue
-    const ws = workspaceOf(ctx, a.worktreeId)
-    const at = maxTime(a.updatedAt)
-    add(ws?.project ?? a.repo ?? (ws?.kind === 'folder' ? 'Folders' : null), {
-      id,
-      title: clean(a.title, 160) ?? clean(ws?.name) ?? 'Agent',
-      ...ownStatus(ctx, id, a, at),
-      at,
-      preview: reply(a.lastAssistantMessage),
-      workspace: ws?.name ?? a.workspace ?? null,
-      open: openWorkspace(ws)
-    })
-  }
-  for (const { card } of orphans) {
-    const ws = card.open?.kind === 'workspace' ? workspaceById.get(card.open.workspaceId) : undefined
-    add(ws?.project, {
-      id: card.id,
-      title: card.title,
-      status: card.status,
-      why: `Worker: ${card.word.toLowerCase()}`,
-      at: card.at,
-      preview: null,
-      workspace: card.workspace,
-      open: card.open
-    })
-  }
-  const projects = [...groups.values()].map((g) => {
-    g.agents.sort(newest)
-    g.status = topStatus(g.agents.map((a) => a.status))
-    g.at = maxTime(...g.agents.map((a) => a.at))
-    return g
-  })
-  projects.sort(newest)
-
-  return { at: inputs.now, bots, projects, errors: inputs.errors }
+  return { at: inputs.now, bots, errors: inputs.errors }
 }

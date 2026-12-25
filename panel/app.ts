@@ -1,7 +1,6 @@
 // Bot Cards panel: draws the worker's board, keeps it live, and handles filters, folding and clicks.
 import { STATUSES } from '../src/protocol'
 import type {
-  AgentRow,
   Board,
   BotAvatar,
   BotCard,
@@ -9,7 +8,6 @@ import type {
   ItemCard,
   OpenRequest,
   OpenResult,
-  ProjectGroup,
   Status,
   WorkerCard
 } from '../src/protocol'
@@ -23,7 +21,6 @@ import {
   toggleFilter,
   toggleFold,
   visibleBots,
-  visibleProjects,
   type Prefs
 } from '../src/view'
 
@@ -153,16 +150,11 @@ function render(): void {
   }
   targets = new Map()
   const bots = visibleBots(board, prefs)
-  const projects = visibleProjects(board, prefs)
-  const agentCount = board.projects.reduce((n, p) => n + p.agents.length, 0)
   const chatCount = board.bots.reduce((n, b) => n + b.chats.length, 0)
   draw(
     list,
     section('Bots', `${board.bots.length} bots · ${chatCount} open`) +
-      (bots.map(({ bot, chats }) => botCard(bot, chats)).join('') || '<p class="empty">No bots match.</p>') +
-      section('Agents', `${agentCount} open`) +
-      (projects.map(({ project, agents }) => projectCard(project, agents)).join('') ||
-        `<p class="empty">${agentCount ? 'No agents match.' : 'No other agents.'}</p>`)
+      (bots.map(({ bot, chats }) => botCard(bot, chats)).join('') || '<p class="empty">No bots match.</p>')
   )
 }
 
@@ -221,7 +213,7 @@ function botCard(bot: BotCard, chats: ChatCard[]): string {
     name: bot.name,
     paused: bot.paused,
     status: bot.status,
-    summary: summary(bot.chats, 'chat'),
+    summary: summary(bot.chats),
     at: bot.at,
     picture: avatars[bot.name] ?? null,
     foldable: chats.length > 0
@@ -230,45 +222,23 @@ function botCard(bot: BotCard, chats: ChatCard[]): string {
   return `<section class="card" data-s="${bot.status}">${head}${body}</section>`
 }
 
-function projectCard(project: ProjectGroup, agents: AgentRow[]): string {
-  const key = `project:${project.id}`
-  const head = cardHead({
-    key,
-    name: project.name,
-    status: project.status,
-    summary: summary(project.agents, 'agent'),
-    at: project.at,
-    picture: null,
-    foldable: true
-  })
-  const body = prefs.folded[key]
-    ? ''
-    : `<div class="card-body">${agents.map((a) => line(`agent:${a.id}`, a, a.workspace)).join('')}</div>`
-  return `<section class="card project" data-s="${project.status}">${head}${body}</section>`
-}
-
-/** A chat or agent: its title line and last reply. */
-function line(
-  key: string,
-  row: Pick<ChatCard, 'title' | 'status' | 'why' | 'at' | 'preview' | 'open'>,
-  where: string | null = null
-): string {
+/** A chat's title line and last reply. */
+function chatLine(chat: ChatCard): string {
   return opener(
-    key,
-    row.open,
+    `chat:${chat.id}`,
+    chat.open,
     'row',
-    tip(row.title, row.why, row.at),
-    `${dot(row.status)}<span class="body"><span class="line1"><span class="ttl">${esc(row.title)}</span>` +
-      `${state(row.status, STATUS_LABEL[row.status])}${when(row.at)}</span>` +
-      `${where ? `<span class="where">${esc(where)}</span>` : ''}` +
-      `${row.preview ? `<span class="preview">${esc(row.preview)}</span>` : ''}</span>`
+    tip(chat.title, chat.why, chat.at),
+    `${dot(chat.status)}<span class="body"><span class="line1"><span class="ttl">${esc(chat.title)}</span>` +
+      `${state(chat.status, STATUS_LABEL[chat.status])}${when(chat.at)}</span>` +
+      `${chat.preview ? `<span class="preview">${esc(chat.preview)}</span>` : ''}</span>`
   )
 }
 
 function chatBlock(chat: ChatCard): string {
   const inside =
     chat.items.map((i) => itemCard(i, chat)).join('') + chat.workers.map(workerCard).join('') + finished(chat.finished)
-  return `<div class="chat">${line(`chat:${chat.id}`, chat)}${inside ? `<div class="nest">${inside}</div>` : ''}</div>`
+  return `<div class="chat">${chatLine(chat)}${inside ? `<div class="nest">${inside}</div>` : ''}</div>`
 }
 
 function itemCard(item: ItemCard, chat: ChatCard): string {
