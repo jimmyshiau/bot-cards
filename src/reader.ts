@@ -229,6 +229,7 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
       entry.record = {
         creatorSessionId: text(d.creator_orca_session_id),
         creatorDispatchId: text(d.creator_dispatch_id),
+        followUpOf: own ? text(d.follow_up_of_dispatch_id) : null,
         originItemUid: /^bot-item:(.+)$/.exec(String(d.origin_ref ?? ''))?.[1] ?? null,
         assigneeSessionId: own ? text(d.assignee_orca_session_id) : null,
         assigneePaneKey: own ? text(d.assignee_pane_key) : null,
@@ -255,23 +256,23 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
     const due = rows.filter((row) => needsLookUp(row, now)).sort((a, b) => urgency(a) - urgency(b))
     await Promise.all(due.slice(0, LOOKUPS_PER_ROUND).map((row) => lookUp(row, now)))
 
-    // Titles come per run, so ask once for each run with a worker on screen that has none.
-    const runs = new Set<string>()
+    // Titles come per run. A task with none yet is asked for at once, then once a minute.
+    const runs = new Map<string, string[]>()
     for (const row of rows) {
       const entry = dispatches.get(row.dispatchId)
       if (!row.taskId || titles.has(row.taskId) || !entry?.runId) continue
       const ended = entry.record?.completedAt
       const shown = ended ? now - ended < 30 * 60_000 : row.liveness === 'live'
-      if (shown && now - (titlesAskedAt.get(entry.runId) ?? -Infinity) >= RETRY_MS) runs.add(entry.runId)
+      if (shown && now - (titlesAskedAt.get(row.taskId) ?? -Infinity) >= RETRY_MS) runs.set(entry.runId, [...(runs.get(entry.runId) ?? []), row.taskId])
     }
     await Promise.all(
-      [...runs].map(async (id) => {
-        titlesAskedAt.set(id, now)
+      [...runs].map(async ([id, taskIds]) => {
+        for (const taskId of taskIds) titlesAskedAt.set(taskId, now)
         try {
           const r = await run<{ tasks: any[] }>(['orchestration', 'task-list', '--run', id])
           for (const t of list(r.tasks)) if (text(t?.id) && text(t?.title)) titles.set(t.id, t.title)
         } catch {
-          // The agent's own title stands in.
+          // Until then the card has another name.
         }
       })
     )

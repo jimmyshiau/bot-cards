@@ -15,7 +15,12 @@
   --idle: color-mix(in srgb, var(--muted) 70%, transparent);
   --failed: var(--orca-destructive, #ef4444);
 }
+html {
+  color-scheme: dark;
+  scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent;
+}
 html.light {
+  color-scheme: light;
   --working: #0a6fdc;
   --needs: #b86e00;
   --done: #11834a;
@@ -23,6 +28,7 @@ html.light {
 
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
 }
 html,
 body {
@@ -143,7 +149,9 @@ button {
 main {
   flex: 1;
   overflow-y: auto;
-  padding: 2px 8px 10px;
+  /* The scrollbar's place is kept free, so the cards do not move when it appears */
+  scrollbar-gutter: stable;
+  padding: 2px 4px 10px 8px;
 }
 .section {
   display: flex;
@@ -673,8 +681,9 @@ button.item-title:hover {
 .talk {
   max-height: 260px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
-  padding: 6px 8px;
+  padding: 6px 4px 6px 8px;
   border-top: 1px solid var(--line);
   background: var(--bg);
   font-size: 11.5px;

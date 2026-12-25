@@ -299,8 +299,11 @@ function talkButton(key: string, name: string): string {
 }
 const talkSlot = (key: string) => (talks.has(key) ? `<div class="talk-slot" data-talk="${esc(key)}"></div>` : '')
 
+/** Stays the same when a worker gets a follow-up task, so its open messages stay open. */
+const workerKey = (w: WorkerCard) => `worker:${w.talk.session ?? w.id}`
+
 function workerCard(w: WorkerCard): string {
-  const key = `worker:${w.id}`
+  const key = workerKey(w)
   const main = opener(
     key,
     w.open,
@@ -473,7 +476,7 @@ function updateTalks(b: Board): void {
   const infos = new Map<string, TalkInfo>()
   for (const chat of b.bots.flatMap((bot) => bot.chats)) {
     infos.set(`chat:${chat.id}`, chat.talk)
-    for (const w of [...chat.workers, ...chat.items.flatMap((i) => i.workers)]) infos.set(`worker:${w.id}`, w.talk)
+    for (const w of [...chat.workers, ...chat.items.flatMap((i) => i.workers)]) infos.set(workerKey(w), w.talk)
   }
   for (const [key, entry] of talks) {
     const info = infos.get(key)

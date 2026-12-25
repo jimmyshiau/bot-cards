@@ -273,7 +273,7 @@ test('links to workers Orca no longer lists count as finished on their item', ()
   assert.deepEqual([card.finished, card.workers.length, card.status], [2, 1, 'working'])
 })
 
-test('a finished worker someone goes on with is live again; its older task is not', () => {
+test('a finished worker someone goes on with is live again, and is not counted for its older task', () => {
   const b = build({
     agents: [...panes, agent(50)],
     workers: [
@@ -283,7 +283,63 @@ test('a finished worker someone goes on with is live again; its older task is no
   })
   const home = chatOf(b, 1)!
   assert.deepEqual(home.workers.map((w) => [w.id, w.status]), [['ctx_2', 'working']])
-  assert.equal(home.finished, 1)
+  assert.equal(home.finished, 0)
+})
+
+/** One worker given three tasks for item 1: only the first two are linked to it. */
+function followUps(newest: Partial<RawWorker>, agents: RawAgent[] = panes): Board {
+  const task = (n: number, extra: Partial<RawWorker>) =>
+    worker(n, { creatorSessionId: id(1), assigneeSessionId: id(50), assigneePaneKey: 'p:50', state: 'succeeded', liveness: 'exited', followUpOf: n > 1 ? `ctx_${n - 1}` : null, ...extra })
+  return build({
+    agents,
+    itemsByBot: { Ada: [item(1, 'in_progress', { links: [link(1), link(2)] })] },
+    workers: [
+      // Not in order: the start time decides which is newest.
+      task(2, { startedAt: ago(28), completedAt: ago(22) }),
+      task(3, { startedAt: ago(20), ...newest }),
+      task(1, { startedAt: ago(40), completedAt: ago(29) })
+    ]
+  })
+}
+
+test('a worker with follow-up tasks is one card, about the newest', () => {
+  const done = chatOf(followUps({ completedAt: ago(5) }), 1)!
+  assert.deepEqual(done.items[0].workers.map((w) => [w.id, w.title, w.word, w.at]), [['ctx_3', 'Task 3', 'Done', ago(5)]])
+  assert.deepEqual([done.items[0].finished, done.workers.length, done.finished], [0, 0, 0])
+  const live = chatOf(followUps({ state: 'ready', liveness: 'live' }, [...panes, agent(50, { title: 'Task 1' })]), 1)!
+  assert.deepEqual(live.items[0].workers.map((w) => [w.title, w.word]), [['Task 3', 'Working']])
+})
+
+test('a finished worker counts once however many tasks it had, listed by Orca or not', () => {
+  const old = (n: number, extra: Partial<RawWorker> = {}) =>
+    worker(n, { assigneeSessionId: id(50), state: 'succeeded', liveness: 'exited', startedAt: ago(200 - n), completedAt: ago(100 - n), ...extra })
+  const b = build({
+    itemsByBot: { Ada: [item(1, 'in_progress', { links: [link(1, 'completed'), link(2, 'completed'), link(3), link(8, 'completed')] })] },
+    workers: [old(3, { followUpOf: 'ctx_2' })],
+    // Task 2 only by who follows it up, task 1 by its session.
+    lineage: [old(1)]
+  })
+  assert.equal(chatOf(b, 1)!.items[0].finished, 2)
+})
+
+test('a follow-up whose title is not known yet does not take the title of the first task', () => {
+  const b = followUps({ state: 'ready', liveness: 'live', title: null }, [...panes, agent(50, { title: 'Task 1' })])
+  assert.equal(chatOf(b, 1)!.items[0].workers[0].title, 'Follow-up task')
+})
+
+test('a follow-up done by another session is another worker', () => {
+  const b = build({
+    workers: [
+      worker(2, { creatorSessionId: id(1), assigneeSessionId: id(51), followUpOf: 'ctx_1' }),
+      worker(1, { creatorSessionId: id(1), assigneeSessionId: id(50) })
+    ]
+  })
+  assert.deepEqual(workerIds(b), ['ctx_1', 'ctx_2'])
+})
+
+test('the last reply is shown without Markdown marks', () => {
+  const b = build({ chatsByBot: { Ada: [chat(1, { lastSaid: '## Done\n- **Cart** uses `total()`, see [notes](https://example.com/n)' })] } })
+  assert.equal(chatOf(b, 1)!.preview, 'Done Cart uses total(), see notes')
 })
 
 test('a live worker whose turn is over is Idle', () => {

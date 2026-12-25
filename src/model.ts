@@ -1,4 +1,5 @@
 // Builds the board from what Orca reports. Pure: no IO, so every status rule is testable.
+import { plainLine } from './talk'
 import {
   STATUS_RANK,
   type Board,
@@ -59,6 +60,8 @@ export type RawWorker = {
   creatorSessionId?: string | null
   /** The worker that started it, when one did. */
   creatorDispatchId?: string | null
+  /** The earlier Dispatch of the same worker, when this is a follow-up task. */
+  followUpOf?: string | null
   /** The item it was started for, as Orca recorded it. */
   originItemUid?: string | null
   /** The worker's own agent. */
@@ -160,9 +163,9 @@ function clean(text: string | null | undefined, max = 240): string | null {
   return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : t
 }
 
-/** The last reply on one line; a bot's "nothing to say" marker is not a reply. */
+/** The last reply on one line, without Markdown marks; a bot's "nothing to say" marker is not a reply. */
 function reply(text: string | null | undefined): string | null {
-  const t = clean(text)
+  const t = clean(plainLine(text ?? ''))
   return t === 'NO_REPLY' ? null : t
 }
 
@@ -235,6 +238,36 @@ function ownStatus(ctx: Ctx, id: string, agent: RawAgent | undefined, at: number
   return { status: 'idle', why: agent ? 'Idle' : 'No open tab' }
 }
 
+const sessionOf = (ctx: Ctx, w: RawWorker): string | null =>
+  w.assigneeSessionId ?? sessionIdOfPane(w.assigneePaneKey) ?? agentOfWorker(ctx, w)?.orcaSessionId ?? null
+
+/**
+ * Every task a worker was given is a Dispatch of its own. This tells which ones are the same worker: they
+ * share its session or its terminal, or one names the other as the task it follows up.
+ */
+function sameWorker(ctx: Ctx, workers: RawWorker[]): (dispatchId: string) => string {
+  const parent = new Map<string, string>()
+  const find = (key: string): string => {
+    let at = key
+    for (let up = parent.get(at); up; up = parent.get(at)) at = up
+    return at
+  }
+  const join = (a: string, b: string) => {
+    const [x, y] = [find(a), find(b)]
+    if (x !== y) parent.set(x, y)
+  }
+  const sessions = new Map(workers.map((w) => [w.dispatchId, sessionOf(ctx, w)]))
+  for (const w of workers) {
+    const session = sessions.get(w.dispatchId)
+    if (session) join(`dispatch:${w.dispatchId}`, `session:${session}`)
+    else if (w.assigneePaneKey) join(`dispatch:${w.dispatchId}`, `pane:${w.assigneePaneKey}`)
+    if (!w.followUpOf) continue
+    const before = sessions.get(w.followUpOf)
+    if (!session || !before || session === before) join(`dispatch:${w.dispatchId}`, `dispatch:${w.followUpOf}`)
+  }
+  return (dispatchId) => find(`dispatch:${dispatchId}`)
+}
+
 /** `current`: this is its agent's newest Dispatch, so what the agent does now is about it. */
 function viewWorker(ctx: Ctx, w: RawWorker, current: boolean): WorkerView {
   const found = agentOfWorker(ctx, w)
@@ -242,7 +275,8 @@ function viewWorker(ctx: Ctx, w: RawWorker, current: boolean): WorkerView {
   const ws = workspaceOf(ctx, w.worktreeId ?? found?.worktreeId)
   const card = (status: Status, word: string, at: number | null): WorkerCard => ({
     id: w.dispatchId,
-    title: clean(w.title, 160) ?? clean(found?.title, 160) ?? 'Worker',
+    // The agent keeps the title of its first task, so it cannot stand in for a follow-up's.
+    title: clean(w.title, 160) ?? (w.followUpOf ? 'Follow-up task' : clean(found?.title, 160)) ?? 'Worker',
     workspace: workspaceName(ws, w.worktreeId, found?.workspace),
     status,
     word,
@@ -281,6 +315,14 @@ function chatThatStarted(
     const session: string | null = w.creatorSessionId ?? null
     if (session && ctx.botByChat.has(session)) return session
     w = (w.creatorDispatchId ? byDispatch.get(w.creatorDispatchId) : undefined) ?? (session ? bySession.get(session) : undefined)
+  }
+  return null
+}
+
+function firstOf<T, R>(all: T[], pick: (one: T) => R | null | undefined): R | null {
+  for (const one of all) {
+    const found = pick(one)
+    if (found) return found
   }
   return null
 }
@@ -411,7 +453,8 @@ export function buildBoard(inputs: BoardInputs): Board {
     )
   }
 
-  // Every worker goes to one place: its item, else the chat it came from. With neither it is not drawn.
+  // Every worker has one card, about its newest task, in one place: its item, else the chat it came from.
+  // With neither it is not drawn.
   const byDispatch = new Map<string, RawWorker>()
   const bySession = new Map<string, RawWorker>()
   for (const w of [...inputs.workers, ...(inputs.lineage ?? [])]) {
@@ -420,18 +463,29 @@ export function buildBoard(inputs: BoardInputs): Board {
     if (session && !bySession.has(session)) bySession.set(session, w)
   }
   const placedByChat = new Map<string, Placed>()
-  const listed = new Set<string>()
+  const workerOf = sameWorker(ctx, [...byDispatch.values()])
+  const tasksOf = new Map<string, RawWorker[]>()
+  for (const w of byDispatch.values()) {
+    const key = workerOf(w.dispatchId)
+    tasksOf.set(key, [...(tasksOf.get(key) ?? []), w])
+  }
+  const listed = new Set(inputs.workers.map((w) => w.dispatchId))
+  const placedWorkers = new Set<string>()
   const seenAgents = new Set<RawAgent>()
-  for (const w of inputs.workers) {
-    if (listed.has(w.dispatchId)) continue
-    listed.add(w.dispatchId)
+  for (const { dispatchId } of inputs.workers) {
+    const key = workerOf(dispatchId)
+    if (placedWorkers.has(key)) continue
+    placedWorkers.add(key)
+    const tasks = tasksOf.get(key)!
+    if (tasks.every((t) => t.startedAt)) tasks.sort((a, b) => b.startedAt! - a.startedAt!)
+    const w = tasks.find((t) => listed.has(t.dispatchId))!
     const agent = agentOfWorker(ctx, w)
     // Newest first: the first Dispatch of an agent is its current one.
     const current = !!agent && !seenAgents.has(agent)
     if (agent) seenAgents.add(agent)
     const view = viewWorker(ctx, w, current)
-    const item = itemOf(w)
-    const chatId = item ? null : chatThatStarted(ctx, w, byDispatch, bySession)
+    const item = firstOf(tasks, itemOf)
+    const chatId = item ? null : firstOf(tasks, (t) => chatThatStarted(ctx, t, byDispatch, bySession))
     if (item) place(item.placed, view)
     if (chatId) {
       const placed = placedByChat.get(chatId) ?? nothing()
@@ -441,7 +495,12 @@ export function buildBoard(inputs: BoardInputs): Board {
   }
   for (const list of itemsByBot.values()) {
     for (const item of list) {
-      for (const link of item.raw.links) if (!listed.has(link.ref)) placeUnlisted(item.placed, link)
+      for (const link of item.raw.links) {
+        const key = workerOf(link.ref)
+        if (placedWorkers.has(key)) continue
+        placedWorkers.add(key)
+        placeUnlisted(item.placed, link)
+      }
     }
   }
 

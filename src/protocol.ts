@@ -36,9 +36,9 @@ export type TalkEntry = { who: string; text: string } | { tool: string; running:
 /** An agent's newest messages, oldest first. `older`: there are more before these. */
 export type TalkView = { entries: TalkEntry[]; older: boolean }
 
-/** One supervised worker: a card inside an item, or right under the chat that started it. */
+/** One supervised worker, however many tasks it was given: a card inside an item, or right under the chat that started it. */
 export type WorkerCard = {
-  /** Its Dispatch id. */
+  /** The Dispatch id of its newest task. */
   id: string
   title: string
   workspace: string | null

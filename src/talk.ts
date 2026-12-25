@@ -158,6 +158,20 @@ export function piecesOf(text: string): Piece[] {
   return out
 }
 
+const MARKS =
+  /`([^`]+)`|!?\[([^\]]*)\]\([^)\s]*(?:\)|$)|\*\*(?=\S)(.*?\S)\*\*|(?<![\w)])\*\*(?=\S)([^*]*)$|`([^`]*)$/g
+
+/** The words of a reply without its Markdown marks. It may be cut off, or already be on one line. */
+export function plainLine(text: string): string {
+  const bare = (s: string): string => s.replace(MARKS, (_, code, label, bold, openBold, openCode) => code ?? label ?? openCode ?? bare(bold ?? openBold))
+  const lines = text
+    .slice(0, MAX_TEXT)
+    .replace(/`{3,}(?:\w+(?=\s))?/g, ' ')
+    .split('\n')
+    .map((line) => line.replace(/^\s*(?:>\s?)*(?:#{1,6}\s+)?(?:[-*+]\s+|\d{1,2}[.)]\s+)?/, '').replace(/\s#{2,6}\s+/g, ' '))
+  return bare(lines.join(' ').replace(/\s+/g, ' ').trim())
+}
+
 /** One opened conversation, as far as reading it goes. */
 export type TalkRead = { reading: boolean; readAt: number; rev: string }
 

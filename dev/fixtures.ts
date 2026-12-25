@@ -34,7 +34,7 @@ export function sampleBoard(now: number): Board {
     bots: ['Harbor', '客服小幫手', 'Release', 'Tidy', ...quiet].map((name) => ({ id: name, name, paused: name === 'Invoices' })),
     chatsByBot: {
       Harbor: [
-        chat(1, 'Home', 0.2, 'I split the cart work in two. The rounding fix is with a worker now, and the checkout page follows once it passes.', { home: true }),
+        chat(1, 'Home', 0.2, '**I split the cart work in two.** The rounding fix is with a worker now, and the checkout page follows once it passes.', { home: true }),
         chat(2, 'Photo upload is slow on older phones', 48, 'The upload now shrinks pictures first. Both workers are finished.'),
         chat(3, 'Rename the export button', 190, 'Renamed and merged.')
       ],
@@ -48,7 +48,7 @@ export function sampleBoard(now: number): Board {
     },
     itemsByBot: {
       Harbor: [
-        item(41, 1, 'in_progress', 'Cart total is one cent off for some currencies', 3, { links: link('w1', 'w2', 'old1', 'old2', 'old3') }),
+        item(41, 1, 'in_progress', 'Cart total is one cent off for some currencies', 3, { links: link('w0', 'w1', 'w2', 'old1', 'old2', 'old3') }),
         item(42, 1, 'waiting', 'New checkout page', 35, { waitFor: 'Sam tries it on a phone; next look at 10:00' }),
         item(43, 1, 'planned', 'Remove the old cart code', 120)
       ],
@@ -73,7 +73,8 @@ export function sampleBoard(now: number): Board {
       ...['cart-rounding', '結帳金額修正與多幣別測試', 'checkout-e2e', 'cart-review', 'photo-shrink', 'signing', 'branches'].map((name) => ({ id: name, kind: 'worktree', name, project: 'web-shop', path: `/w/${name}` }))
     ],
     workers: [
-      live('w1', 1, 50, 'cart-rounding', 'Fix the rounding and add a test per currency', 9),
+      { ...live('w1', 1, 50, 'cart-rounding', 'Fix the rounding and add a test per currency', 9), followUpOf: 'w0' },
+      { ...ended('w0', 1, 'cart-rounding', 'Find where the cent goes missing', 11), assigneeSessionId: id(50) },
       ended('w2', 1, 'cart-review', 'Review the rounding change', 12),
       ended('w3', 2, 'photo-shrink', 'Shrink pictures before upload', 70),
       ended('w4', 2, 'photo-shrink', 'Measure upload time on a slow phone', 65),

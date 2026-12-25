@@ -1,5 +1,5 @@
 // Draws the panel in a headless Chrome with made-up data, checks clicks and keys, and saves PNGs.
-//   node dev/shots.mjs [out-folder] [--only=panel|answer|answers|messages|messages2|wide]      CHROME=<path to a Chrome or Chromium binary>
+//   node dev/shots.mjs [out-folder] [--only=panel|answer|answers|messages|messages2|wide|scrollbar]      CHROME=<path to a Chrome or Chromium binary>
 // Needs Node 22.13 or newer. Development only; Orca never loads this file.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -48,7 +48,7 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const base = `http://127.0.0.1:${server.address().port}/panel/index.html`
 
 const profile = mkdtempSync(join(tmpdir(), 'bot-cards-shots-'))
-const browser = spawn(chrome, ['--headless', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+const browser = spawn(chrome, ['--headless', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', ...(only === 'scrollbar' ? [] : ['--hide-scrollbars']), 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
 const endpoint = await new Promise((resolve, reject) => {
   let log = ''
   browser.on('error', reject)
@@ -275,6 +275,21 @@ try {
     await cdp('Page.reload')
     await settled()
     check('everything starts closed again', (await js(`document.querySelectorAll('.talk').length`)) === 0)
+  }
+
+  // Only on its own: the other parts hide the scrollbar for the pictures.
+  if (only === 'scrollbar') {
+    for (const theme of ['dark', 'light']) {
+      await show(400, theme, null)
+      const bar = () => js(`(()=>{const m=document.querySelector('main'),s=getComputedStyle(m);return{width:m.offsetWidth-m.clientWidth,scheme:s.colorScheme,color:s.scrollbarColor,scrolls:m.scrollHeight>m.clientHeight,card:document.querySelector('.card').offsetWidth}})()`)
+      const long = await bar()
+      const { data } = await cdp('Page.captureScreenshot', { format: 'png' })
+      if (folder) writeFileSync(join(out, `scrollbar-${theme}.png`), Buffer.from(data, 'base64'))
+      await js(`document.querySelectorAll('.card-head').forEach((_,i)=>document.querySelectorAll('.card-head')[i].click())`)
+      const short = await bar()
+      check(`${theme}: the scrollbar is thin, in the theme's colors`, long.scrolls && long.width < 13 && long.scheme === theme && /(0\)|transparent)$/.test(long.color), long)
+      check(`${theme}: the cards keep their width without it`, !short.scrolls && short.card === long.card, short)
+    }
   }
 
   if (part('wide')) {

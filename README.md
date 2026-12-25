@@ -20,7 +20,7 @@ answered on the card, and how an agent's messages are shown, follow [Fleet Flow]
   question.
 - **Workers** sit in the item they are linked to (or were started for), else under the chat that started
   them. A worker started by a worker goes under the same chat. 30 minutes after it ends, a worker's card
-  becomes part of "N finished".
+  becomes part of "N finished". A worker given follow-up tasks has one card, about its newest task.
 
 Agents no bot started are not shown, nor is a worker whose bot cannot be found.
 

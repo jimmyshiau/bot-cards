@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { isAllowed } from './cli'
 import type { Board, TalkInfo } from './protocol'
-import { TALK_POLL_MS, blocksOf, dueToRead, mergeEntries, pickTalk, piecesOf } from './talk'
+import { TALK_POLL_MS, blocksOf, dueToRead, mergeEntries, pickTalk, piecesOf, plainLine } from './talk'
 import { readTalk } from './talks'
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -77,4 +77,17 @@ test('only an agent on the board is read, and a failed read is an error', async 
   await assert.rejects(readTalk(id(1), null, run))
   assert.equal(calls.length, 1)
   await assert.rejects(readTalk(id(1), board, async () => { throw new Error('down') }))
+})
+
+test('a reply on one line loses its marks, also when it is cut off, and keeps everything else', () => {
+  for (const [from, to] of [
+    ['**Done.** The `**x**` stays, 2 * 3 too', 'Done. The **x** stays, 2 * 3 too'],
+    ['1. **`npm test`** passes\n2) next\n* [x](http://a/b)', 'npm test passes next x'],
+    ['Ready ## Next - **看這裡**：好', 'Ready Next - 看這裡：好'],
+    ['```sh npm test ``` works', 'npm test works'],
+    ['See **the last', 'See the last'],
+    ['See `src/a', 'See src/a'],
+    ['See [the notes](https://exam', 'See the notes'],
+    ['x**2 and issue #12 - fine', 'x**2 and issue #12 - fine']
+  ]) assert.equal(plainLine(from), to)
 })

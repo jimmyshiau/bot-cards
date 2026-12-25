@@ -48,7 +48,7 @@ function fakeOrca() {
   }
   return o
 }
-const reader = (o: ReturnType<typeof fakeOrca>) => createReader({ run: o.run, workspaces: async () => [], now: () => o.now })
+const reader = (o: ReturnType<typeof fakeOrca>) => createReader({ run: (args) => o.run(args), workspaces: async () => [], now: () => o.now })
 
 test('every bot is read, items page by page, and the worker gets its task title', async () => {
   const o = fakeOrca()
@@ -108,6 +108,28 @@ test('a worker is looked up again when its state changes', async () => {
   o.now += 3000
   await r.read()
   assert.equal(o.count('orchestration dispatch-show --task task_live'), 1)
+})
+
+test('a follow-up task gets its own title at once, not a minute later', async () => {
+  const o = fakeOrca()
+  const r = reader(o)
+  await r.read()
+  const run = o.run
+  o.run = async (args) => {
+    if (args[1] === 'worker-list') {
+      const row = { liveness: 'live', state: 'ready' }
+      return { workers: [{ ...row, dispatchId: 'ctx_next', taskId: 'task_next' }, { ...row, dispatchId: 'ctx_live', taskId: 'task_live', state: 'succeeded', liveness: 'exited' }] }
+    }
+    if (args[3] === 'task_next') {
+      return { dispatch: { id: 'ctx_next', run_id: 'run_1', assignee_orca_session_id: id(90), follow_up_of_dispatch_id: 'ctx_live', dispatched_at: '2027-01-15 08:00:00' } }
+    }
+    if (args[1] === 'task-list') return { tasks: [{ id: 'task_next', title: 'Then the coupons' }] }
+    return run(args)
+  }
+  o.now += 3000
+  const board = await r.read()
+  const item = board.bots.find((b) => b.name === 'Bot 1')!.chats[0].items.find((i) => i.number === 1)!
+  assert.deepEqual(item.workers.map((w) => w.title), ['Then the coupons'])
 })
 
 test('a failing source keeps its last answer and is named once', async () => {
