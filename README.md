@@ -92,7 +92,7 @@ only these `orca` commands (all with `--json`):
 | `orchestration dispatch-show --task <id>` | once per worker and state, at most 16 a refresh |
 | `orchestration task-list --run <id>` | when a worker on screen has no title yet |
 | `agent read <session> --limit 60` | reads an agent's messages: only for a card whose arrow you opened, as described above |
-| `diagnostics memory` | every 10 s while the panel is visible, for the bot cards, and for the computer's memory except on a Mac |
+| `diagnostics memory` | every 10 s while the panel is visible, for the bot cards |
 | `bot list` | once a minute |
 | `bot chats --bot <name> --all` | per bot, every 30 s or when one of its chats changes state |
 | `bot item list --bot <name> --limit 100 [--cursor <c>]` | per bot, every 20 s or when one of its chats changes state |
@@ -100,8 +100,18 @@ only these `orca` commands (all with `--json`):
 | `bot chats open --chat <id> --bot <name> --focus` | only when you click a chat, an item's title, a speech bubble or "Open chat" |
 | `agent send --id <chat> --text=<answer> [--retry-request <id>]` | **sends a message**: only when you answer a question; the retry only when you press "Try again" |
 
-On a Mac it also runs two system programs, every 10 s while the panel is visible, for the computer's memory:
-`/usr/bin/vm_stat`, and `/usr/sbin/sysctl -n hw.memsize vm.swapusage kern.memorystatus_vm_pressure_level`.
+### In the background
+
+While its worker runs, the plugin records this computer's CPU and memory every 10 s, with the panel open or not, so the
+two charts are there when you open it. That is Node's `os` and, on a Mac, two system programs: `/usr/bin/vm_stat`, and
+`/usr/sbin/sysctl -n hw.memsize vm.swapusage kern.memorystatus_vm_pressure_level`. The last 15 minutes are kept in
+memory only. Everything else above runs only while the panel is visible or when you press something.
+
+To stop it, hide the two cards with the button at the end of the title line; showing them starts it again. After the
+worker starts anew it records until a panel is opened and tells it that the cards are hidden.
+
+Orca starts the worker on the first agent or workspace event or the first open panel, not with Orca itself, and stops
+it after about 5 minutes without either. The charts then begin anew.
 
 At most 6 old bot copies are refreshed in one round. For bot pictures it reads `~/.orca/bots/*/bot.json`,
 `avatar.png` and Orca's own mascot images; on a Mac, `/usr/bin/sips` shrinks uploaded pictures.

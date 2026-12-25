@@ -8,12 +8,19 @@ import { createComputer } from './computer'
 import { createMemory } from './memory'
 import { sessionIdOfPane, type RawWorkspace } from './model'
 import { openTarget } from './open'
-import type { AnswerRequest, Board, OpenRequest, OpenResult, TalkView } from './protocol'
+import type { AnswerRequest, Board, Machine, OpenRequest, OpenResult, TalkView } from './protocol'
 import { createReader } from './reader'
 import { readTalk } from './talks'
 
 const BOARD_TTL = 1_000
 const PANEL_IDLE_MS = 60_000
+
+let stop = () => {}
+
+/** Orca calls it before the worker stops. */
+export function deactivate(): void {
+  stop()
+}
 
 export default function activate(orca: OrcaWorkerApi): void {
   const reader = createReader({
@@ -21,7 +28,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     workspaces: async () => (await orca.host.call('workspace.list', {})).workspaces as RawWorkspace[]
   })
   const answers = createAnswers({ run: orcaJson, botOf: reader.botOfItem, chatOpen: reader.chatOpen })
-  const computer = createComputer({ memory: createMemory({ reading: reader.readDiagnostics }) })
+  const computer = createComputer({ memory: createMemory() })
+  stop = computer.stop
+  // Until a panel says that its two cards are hidden; nothing tells the worker before.
+  computer.start()
   let board: { at: number; value: Board } | undefined
   /** Kept when `board` is dropped: whose messages may be read, and their names. */
   let shown: Board | null = null
@@ -72,7 +82,14 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('usage.get', () => reader.readUsage() as any)
-  orca.panels.handle('machine.get', () => computer.read() as any)
+  orca.panels.handle('machine.get', (input): Promise<Machine | null> => {
+    if ((input as any)?.shown === false) {
+      computer.stop()
+      return Promise.resolve(null) as any
+    }
+    computer.start()
+    return computer.read() as any
+  })
 
   orca.panels.handle('avatar.get', (input) => botAvatar(String((input as any)?.name ?? '')) as any)
 

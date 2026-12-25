@@ -27,3 +27,28 @@ test('the speech bubble, a title and a chat line open the chat, closed or not', 
   assert.deepEqual(calls, [['bot', 'chats', 'open', '--chat', chatId, '--bot', 'Ada', '--focus']])
   assert.ok(isAllowed(calls[0]))
 })
+
+test('the worker records from its start, until a panel says the cards are hidden or Orca stops it', async () => {
+  const real = [globalThis.setInterval, globalThis.clearInterval] as const
+  const timers = new Set<unknown>()
+  globalThis.setInterval = ((_: unknown, ms: number) => {
+    const timer = { ms }
+    timers.add(timer)
+    return timer
+  }) as any
+  globalThis.clearInterval = ((timer: unknown) => void timers.delete(timer)) as any
+  try {
+    const w = await mountWorker(worker as any, { host: mockHost({ capabilities: ['agent:read', 'workspace:read', 'workspace:write'] }) })
+    assert.deepEqual([...timers], [{ ms: 10_000 }])
+    assert.equal(await w.request('machine.get', { shown: false }), null)
+    assert.equal(timers.size, 0)
+    const shown = (await w.request('machine.get', { shown: true })) as any
+    assert.ok(shown.samples.length >= 1 && shown.cores > 0)
+    await w.request('machine.get', { shown: true })
+    assert.equal(timers.size, 1)
+    await w.deactivate()
+    assert.equal(timers.size, 0)
+  } finally {
+    ;[globalThis.setInterval, globalThis.clearInterval] = real
+  }
+})

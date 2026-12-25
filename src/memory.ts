@@ -2,7 +2,7 @@
 // level and its line all follow it.
 // - Mac: as Activity Monitor counts it, with the kernel's own pressure level. The formula and its checks are from
 //   Fleet Monitor's mac-memory.ts by mswdev (MIT): anonymous, wired and compressor pages, and what no count covers.
-// - Elsewhere: Orca's figure, or on Windows, when Orca has none, what Task Manager calls in use.
+// - Elsewhere: total minus free from Node, which on Windows is what Task Manager calls in use.
 import { execFile } from 'node:child_process'
 import { freemem, totalmem } from 'node:os'
 import type { Pressure } from './protocol'
@@ -38,15 +38,7 @@ export function parseSysctl(text: string): { total: number; swap: number; pressu
   return { total: Number(lines[0]), swap: Number(swap[1]) * (UNIT[swap[2]] ?? 1), pressure }
 }
 
-/** Orca's figure from `orca diagnostics memory`. */
-export function orcaMemory(reading: any): Memory | null {
-  const { usedMemory: used, totalMemory: total } = reading?.host ?? {}
-  return used > 0 && total > 0 ? { used, total } : null
-}
-
 export type MemoryDeps = {
-  /** The `diagnostics memory` reading, shared with the figures on the bot cards. Not used on a Mac. */
-  reading: () => Promise<unknown>
   platform?: string
   /** Runs a program and gives what it printed. */
   exec?: (file: string, args: string[]) => Promise<string>
@@ -59,7 +51,7 @@ const execute = (file: string, args: string[]): Promise<string> =>
     execFile(file, args, { timeout: TIMEOUT_MS, env: { LC_ALL: 'C' } }, (error, stdout) => (error ? reject(error) : resolve(String(stdout))))
   })
 
-export function createMemory({ reading, platform = process.platform, exec = execute, os = { totalmem, freemem } }: MemoryDeps): () => Promise<Memory | null> {
+export function createMemory({ platform = process.platform, exec = execute, os = { totalmem, freemem } }: MemoryDeps = {}): () => Promise<Memory | null> {
   let running: Promise<Memory | null> | null = null
 
   async function readMac(): Promise<Memory | null> {
@@ -86,8 +78,6 @@ export function createMemory({ reading, platform = process.platform, exec = exec
     }
   }
   return async () => {
-    const memory = orcaMemory(await reading())
-    if (memory || platform !== 'win32') return memory
     const total = os.totalmem()
     return total > 0 ? { total, used: total - os.freemem() } : null
   }

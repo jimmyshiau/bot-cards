@@ -30,7 +30,7 @@ window.orca={plugin:{on(){},async request(name,input){
   if(name==='ask.answer'){window.answered.push(input);return{result:'sent',said:['(sent)']}}
   if(name==='talk.get'){window.reads.push(input.session);if(window.failRead)throw new Error('down');return (await import('/src/talk.ts')).pickTalk(m.sampleTalk(input.session,window.more),()=>'客服小幫手')}
   if(name==='usage.get'){window.usageReads++;if(window.failUsage)throw new Error('down');return m.sampleUsage(start)}
-  if(name==='machine.get'){window.machineReads++;if(window.failUsage)throw new Error('down');return m.sampleMachine(Date.now(),...window.busyNow)}
+  if(name==='machine.get'){window.machineReads++;window.shownSaid=input?.shown;if(window.failUsage)throw new Error('down');return m.sampleMachine(Date.now(),...window.busyNow)}
   if(name==='open'){window.opened.push(input);return{ok:true}}
   const hue=[...input.name].reduce((n,c)=>n+c.codePointAt(0)*7,0)%360;
   return{src:null,color:'hsl('+hue+' 35% 32%)'}}}}</script>`
@@ -211,11 +211,14 @@ try {
     await js(`document.getElementById('gauges-toggle').focus()`)
     await key('Enter', 'Enter')
     check('it hides the cards, and they take no space', (await button()) === 'Show computer usage|Show computer usage|false|false' && (await top()) < was - 40, [await button(), was, await top()])
+    check('hiding them tells the worker at once', (await js('window.shownSaid')) === false)
     check('the bot cards keep their figures', (await js(`document.querySelector('.usage').textContent`)) !== '')
     await cdp('Page.reload')
     await settle()
     check('the choice is remembered', (await button()).endsWith('false|false'), await button())
+    check('and told to the worker again', (await js('window.shownSaid')) === false)
     await js(`document.getElementById('gauges-toggle').click();window.busyNow=[91,22.1]`)
+    check('showing them tells it too', (await js('window.shownSaid')) === true)
     await wait(10_500)
     check('a new reading changes the level', await js(`[...document.querySelectorAll('.gauge')].map(e=>e.querySelector('.gauge-now').textContent+e.dataset.level).join()`) === '91%strained,92%busy', await words())
   }

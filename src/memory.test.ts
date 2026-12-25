@@ -36,12 +36,11 @@ test('memory size, swap and each pressure level', () => {
   for (const at of [0, 1, 2]) assert.equal(parseSysctl(lines.filter((_, i) => i !== at).join('\n')), null)
 })
 
-test('a Mac runs two fixed programs, never Orca, and one that fails means no reading', async () => {
+test('a Mac runs two fixed programs, and one that fails means no reading', async () => {
   const calls: string[] = []
   let broken = ''
   const read = createMemory({
     platform: 'darwin',
-    reading: async () => assert.ok(false, 'asked Orca'),
     exec: async (file, args) => {
       calls.push([file, ...args].join(' '))
       if (file === broken) throw new Error('down')
@@ -61,7 +60,6 @@ test('a program that hangs is not started again until it ends', async () => {
   let end = (_: string) => {}
   const read = createMemory({
     platform: 'darwin',
-    reading: async () => null,
     exec: () => {
       runs++
       return new Promise((resolve) => (end = resolve))
@@ -74,15 +72,9 @@ test('a program that hangs is not started again until it ends', async () => {
   end('')
 })
 
-test('elsewhere Orca says it; Windows has its own count when Orca has none', async () => {
+test('Windows and Linux count total minus free, and run no program', async () => {
   const os = { totalmem: () => 32 * GB, freemem: () => 20 * GB }
   const exec = async () => assert.ok(false, 'ran a program') as never
-  const read = (platform: string, reading: () => Promise<unknown>) => createMemory({ platform, reading, os, exec })()
-  const full = async () => ({ host: { usedMemory: 8 * GB, totalMemory: 32 * GB } })
-  assert.deepEqual(await read('win32', full), { used: 8 * GB, total: 32 * GB })
-  assert.deepEqual(await read('linux', full), { used: 8 * GB, total: 32 * GB })
-  assert.deepEqual(await read('win32', async () => ({ host: {} })), { used: 12 * GB, total: 32 * GB })
-  assert.equal(await read('linux', async () => ({ host: {} })), null)
-  // A failed call is a failed read, not a reason to count another way.
-  await assert.rejects(read('win32', async () => { throw new Error('down') }))
+  for (const platform of ['win32', 'linux']) assert.deepEqual(await createMemory({ platform, os, exec })(), { used: 12 * GB, total: 32 * GB })
+  assert.equal(await createMemory({ platform: 'linux', os: { totalmem: () => 0, freemem: () => 0 }, exec })(), null)
 })

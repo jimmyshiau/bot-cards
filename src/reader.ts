@@ -341,7 +341,7 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
     return buildBoard(known)
   }
 
-  /** `orca diagnostics memory`: one at a time, shared by every open panel, the bot cards and the computer's. */
+  /** `orca diagnostics memory`: one at a time, shared by every open panel. */
   function readDiagnostics(): Promise<unknown> {
     if (usage && clock() - usage.at < USAGE_TTL) return usage.value
     const value = run(['diagnostics', 'memory'])
@@ -362,7 +362,6 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
   return {
     read,
     readUsage,
-    readDiagnostics,
     outcomes,
     hasBot: (name: string) => !!bots?.value.some((b) => b.name === name),
     botOfItem(uid: string): string | null {

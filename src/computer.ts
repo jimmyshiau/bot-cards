@@ -1,24 +1,39 @@
-// Reads the computer's CPU and memory for the panel, and keeps the last 15 minutes in memory only.
+// Records the computer's CPU and memory every 10 seconds, with the panel open or not, and keeps the last 15 minutes
+// in memory only.
 import { cpus } from 'node:os'
 import { FRESH_MS, cpuTimes, keepRecent, machineCpu, type CpuTimes } from './machine'
 import type { Memory } from './memory'
 import type { Machine } from './protocol'
 
+export const EVERY_MS = 10_000
 const FIRST_WAIT_MS = 1_000
-/** Panels ask every 10 seconds; a second open panel gets the same reading. */
-const SHARED_MS = 9_000
+
+/** Calls `fn` every `ms` and gives what stops it. It never keeps the worker running by itself. */
+function repeat(fn: () => void, ms: number): () => void {
+  const timer: any = setInterval(fn, ms)
+  timer.unref?.()
+  return () => clearInterval(timer)
+}
 
 export type ComputerDeps = {
   memory: () => Promise<Memory | null>
   cores?: () => readonly unknown[]
   now?: () => number
   wait?: (ms: number) => Promise<void>
+  every?: (fn: () => void, ms: number) => () => void
 }
 
-export function createComputer({ memory: readMemory, cores = cpus, now = Date.now, wait = (ms) => new Promise((done) => void setTimeout(done, ms)) }: ComputerDeps) {
+export function createComputer({
+  memory: readMemory,
+  cores = cpus,
+  now = Date.now,
+  wait = (ms) => new Promise((done) => void setTimeout(done, ms)),
+  every = repeat
+}: ComputerDeps) {
   let machine: Machine = { at: 0, cores: 0, total: null, samples: [] }
   let before: (CpuTimes & { at: number }) | null = null
   let inflight: Promise<Machine> | null = null
+  let stopTimer: (() => void) | null = null
 
   const times = () => ({ ...cpuTimes(cores()), at: now() })
 
@@ -47,10 +62,22 @@ export function createComputer({ memory: readMemory, cores = cpus, now = Date.no
     return machine
   }
 
+  /** One reading; while one is running, that one. */
+  const take = () => (inflight ??= sample().finally(() => (inflight = null)))
+  const isRecent = () => now() - machine.at < EVERY_MS * 1.5
+
   return {
-    read(): Promise<Machine> {
-      if (machine.at && now() - machine.at < SHARED_MS) return Promise.resolve(machine)
-      return (inflight ??= sample().finally(() => (inflight = null)))
-    }
+    start(): void {
+      if (stopTimer) return
+      const tick = () => void take().catch(() => {})
+      stopTimer = every(tick, EVERY_MS)
+      if (now() - machine.at >= EVERY_MS) tick()
+    },
+    stop(): void {
+      stopTimer?.()
+      stopTimer = null
+    },
+    /** What was recorded, at once; only without a recent reading (just started, or just awake) it takes one first. */
+    read: (): Promise<Machine> => (isRecent() ? Promise.resolve(machine) : take())
   }
 }

@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { createComputer } from './computer'
 import { cpuFigure, cpuTimes, levelOf, lineParts, machineCpu, memoryFigure, SPAN_MS } from './machine'
-import { orcaMemory } from './memory'
+import type { Memory } from './memory'
 import type { Machine, MachineSample } from './protocol'
 
 const GB = 1024 ** 3
@@ -17,6 +17,8 @@ test('CPU is the busy share of all cores between two readings', () => {
   assert.equal(machineCpu(before, cpuTimes([])), null)
 })
 
+const settled = () => new Promise((done) => setTimeout(done, 0))
+
 /** A computer with two cores whose first is `load` busy, and a clock that moves only by waiting. */
 function fake() {
   const f = {
@@ -25,7 +27,9 @@ function fake() {
     busy: 0,
     idle: 0,
     waits: [] as number[],
-    host: { usedMemory: 14.4 * GB, totalMemory: 24 * GB } as any,
+    memory: { used: 14.4 * GB, total: 24 * GB } as Memory | null,
+    timers: 0,
+    tick: () => {},
     pass(ms: number) {
       f.now += ms
       f.busy += ms * f.load
@@ -34,17 +38,32 @@ function fake() {
   }
   const computer = createComputer({
     memory: async () => {
-      if (!f.host) throw new Error('down')
-      return orcaMemory({ host: f.host })
+      if (!f.memory) throw new Error('down')
+      return f.memory
     },
     cores: () => [core(f.busy, f.idle)],
     now: () => f.now,
     wait: async (ms) => {
       f.waits.push(ms)
       f.pass(ms)
+    },
+    every: (fn, ms) => {
+      assert.equal(ms, 10_000)
+      f.timers++
+      f.tick = fn
+      return () => {
+        f.timers--
+        f.tick = () => {}
+      }
     }
   })
-  return { f, read: computer.read }
+  /** The timer going off after `ms`, and its reading done. */
+  const later = async (ms = 10_000) => {
+    f.pass(ms)
+    f.tick()
+    await settled()
+  }
+  return { f, later, computer, read: computer.read }
 }
 
 test('the first number takes a second, later ones cover the time since the last', async () => {
@@ -52,11 +71,11 @@ test('the first number takes a second, later ones cover the time since the last'
   const first = await read()
   assert.deepEqual([f.waits, cpuFigure(first).text, memoryFigure(first).text], [[1000], '25%', '60%'])
   f.load = 1
-  f.pass(10_000)
+  f.pass(15_000)
   assert.equal(cpuFigure(await read()).text, '50%')
   assert.equal(f.waits.length, 1)
-  // A second open panel, a moment later, is no extra reading.
-  f.pass(500)
+  // A second open panel, or one between two readings, is no extra reading.
+  f.pass(9_000)
   assert.equal((await read()).samples.length, 2)
 })
 
@@ -74,17 +93,102 @@ test('after a pause the number is about now, not about the pause, and the chart 
   assert.equal((await read()).samples.length, 1)
 })
 
+test('it records with no panel, and the first open gets the history at once', async () => {
+  const { f, later, computer, read } = fake()
+  computer.start()
+  await settled()
+  for (let i = 0; i < 30; i++) await later()
+  f.pass(4_000)
+  const at = f.now
+  const opened = await read()
+  assert.deepEqual([opened.samples.length, opened.at, f.now], [31, at - 4_000, at])
+  assert.equal(lineParts(opened, 'cpu', 100, 28).line.ok.split('M').length - 1, 1)
+  assert.deepEqual([f.waits.length, f.timers], [1, 1])
+})
+
+test('hiding the cards stops it, showing them goes on with one timer', async () => {
+  const { f, later, computer, read } = fake()
+  computer.start()
+  await settled()
+  computer.stop()
+  assert.equal(f.timers, 0)
+  await later(60_000)
+  computer.start()
+  computer.start()
+  assert.equal(f.timers, 1)
+  const again = await read()
+  assert.equal(again.samples.length, 2)
+  assert.equal(lineParts(again, 'cpu', 100, 28).line.ok.split('M').length - 1, 2)
+  // Hidden and shown again within seconds: no extra reading.
+  computer.stop()
+  f.pass(3_000)
+  computer.start()
+  assert.equal((await read()).samples.length, 2)
+})
+
+test('sleep leaves a gap, and nothing is caught up', async () => {
+  const { f, later, computer, read } = fake()
+  computer.start()
+  await settled()
+  await later()
+  f.load = 2
+  f.pass(500_000)
+  f.load = 0.2
+  await later(0)
+  const awake = await read()
+  assert.deepEqual([awake.samples.length, cpuFigure(awake).text, f.waits.length], [3, '10%', 2])
+  assert.equal(lineParts(awake, 'cpu', 100, 28).line.ok.split('M').length - 1, 2)
+})
+
+test('never two readings at once', async () => {
+  let reads = 0
+  let end = () => {}
+  let tick = () => {}
+  const slow = createComputer({
+    memory: () => {
+      reads++
+      return new Promise((done) => (end = () => done(null)))
+    },
+    cores: () => [core(1, 1)],
+    wait: async () => {},
+    every: (fn) => {
+      tick = fn
+      return () => {}
+    }
+  })
+  slow.start()
+  tick()
+  const opened = slow.read()
+  tick()
+  assert.equal(reads, 1)
+  end()
+  assert.equal((await opened).samples.length, 1)
+  tick()
+  assert.equal(reads, 2)
+  end()
+})
+
+test('only the last 15 minutes are kept', async () => {
+  const { f, later, computer, read } = fake()
+  computer.start()
+  await settled()
+  for (let i = 0; i < 200; i++) await later()
+  const { samples } = await read()
+  assert.ok(samples.length >= 90 && samples.length <= 91, String(samples.length))
+  assert.ok(f.now - samples[0].at <= SPAN_MS)
+})
+
 test('a failed memory read leaves a gap; the figure stands for 30 seconds, and CPU goes on', async () => {
   const { f, read } = fake()
   await read()
-  f.host = null
-  f.pass(10_000)
+  f.memory = null
+  f.pass(15_000)
   const failed = await read()
   assert.equal(failed.samples.at(-1)!.used, null)
   assert.deepEqual([memoryFigure(failed).text, cpuFigure(failed).text], ['60%', '25%'])
-  f.pass(10_000)
+  f.pass(15_000)
   await read()
-  f.pass(10_000)
+  f.pass(15_000)
   const old = await read()
   assert.deepEqual(memoryFigure(old), { text: '–', level: null, size: '', more: [] })
   assert.equal(cpuFigure(old).text, '25%')

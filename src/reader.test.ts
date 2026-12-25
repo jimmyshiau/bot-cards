@@ -156,12 +156,12 @@ test('figures are read once at a time, shared for a few seconds, and a failed re
   down = true
   await assert.rejects(r.readUsage())
   assert.equal((await r.read()).bots.length, 16)
-  // Not again at once: the panel asks twice, for the bots and for the computer.
-  await assert.rejects(r.readDiagnostics())
+  // Not again at once.
+  await assert.rejects(r.readUsage())
   assert.equal(reads, 2)
   o.now += 10_000
   down = false
-  await Promise.all([r.readUsage(), r.readDiagnostics()])
+  await Promise.all([r.readUsage(), r.readUsage()])
   assert.equal(reads, 3)
 })
 

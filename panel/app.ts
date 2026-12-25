@@ -126,16 +126,16 @@ function loadAvatars(b: Board): void {
 
 const USAGE_MS = 10_000
 
-/** Asks every 10 seconds while the panel is visible, once at a time. A failed read only lets the last one run out. */
-function everyTen<T>(method: string, got: (value: T) => void, ready = () => true): () => void {
+/** Asks every 10 seconds while the panel is visible, once at a time, or `now`. A failed read only lets the last one run out. */
+function everyTen<T>(method: string, got: (value: T) => void, ready = () => true, input = () => ({})): (now?: boolean) => void {
   let askedAt = 0
   let waiting = false
-  return () => {
-    if (document.hidden || waiting || !ready() || Date.now() - askedAt < USAGE_MS - 200) return
+  return (now = false) => {
+    if (!now && (document.hidden || waiting || !ready() || Date.now() - askedAt < USAGE_MS - 200)) return
     waiting = true
     askedAt = Date.now()
     orca.plugin
-      .request(method, {}, { timeoutMs: 20_000 })
+      .request(method, input(), { timeoutMs: 20_000 })
       .then(got)
       .catch(() => {})
       .finally(() => (waiting = false))
@@ -152,12 +152,18 @@ const loadUsage = everyTen<Usage>(
   () => !!board
 )
 
-let machine: { at: number; value: Machine } | null = null
+let machine: { at: number; value: Machine | null } | null = null
 const drawGauges = createGauges($('gauges'))
-const loadMachine = everyTen<Machine>('machine.get', (value) => {
-  machine = { at: Date.now(), value }
-  fillMachine()
-})
+// Said each time, not once: a worker that has started again records until it hears that the cards are hidden.
+const loadMachine = everyTen<Machine | null>(
+  'machine.get',
+  (value) => {
+    machine = { at: Date.now(), value }
+    fillMachine()
+  },
+  () => true,
+  () => ({ shown: prefs.machine })
+)
 const fillMachine = () => drawGauges(machine && Date.now() - machine.at < FRESH_MS ? machine.value : null)
 
 function showGauges(): void {
@@ -609,6 +615,7 @@ $('chips').addEventListener('click', (event) => {
 $('gauges-toggle').addEventListener('click', () => {
   savePrefs({ ...prefs, machine: !prefs.machine })
   showGauges()
+  loadMachine(true)
 })
 
 orca.plugin.on('board.changed', () => void refresh())
