@@ -24,6 +24,7 @@ declare module 'node:path' {
 declare module 'node:os' {
   export function tmpdir(): string
   export function homedir(): string
+  export function cpus(): unknown[]
 }
 declare module 'node:child_process' {
   export function execFile(

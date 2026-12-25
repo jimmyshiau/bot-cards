@@ -100,7 +100,7 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
   const outcomes: Record<string, Outcome> = {}
   /** What the newest board was built from. */
   let known: BoardInputs | null = null
-  let usage: Cached<Promise<Usage>> | null = null
+  let usage: Cached<Promise<unknown>> | null = null
 
   async function readBots(now: number, errors: Set<string>): Promise<RawBot[]> {
     if (bots && now - bots.at < BOTS_TTL) return bots.value
@@ -341,22 +341,28 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
     return buildBoard(known)
   }
 
-  /** What each bot uses now. One reading at a time, shared by every open panel. */
-  function readUsage(): Promise<Usage> {
-    if (!known) return Promise.reject(new Error('no board yet'))
+  /** `orca diagnostics memory`: one at a time, shared by every open panel, the bot cards and the computer's. */
+  function readDiagnostics(): Promise<unknown> {
     if (usage && clock() - usage.at < USAGE_TTL) return usage.value
-    const value = run(['diagnostics', 'memory']).then((reading) => usageOf(reading, ownersOf(known!)))
+    const value = run(['diagnostics', 'memory'])
     const entry = (usage = { at: Infinity, value })
-    value.then(
-      () => (entry.at = clock()),
-      () => (usage = null)
-    )
+    // A failed one is not asked for again sooner either.
+    const done = () => void (entry.at = clock())
+    value.then(done, done)
     return value
+  }
+
+  /** What each bot uses now. */
+  async function readUsage(): Promise<Usage> {
+    if (!known) throw new Error('no board yet')
+    const reading = await readDiagnostics()
+    return usageOf(reading, ownersOf(known))
   }
 
   return {
     read,
     readUsage,
+    readDiagnostics,
     outcomes,
     hasBot: (name: string) => !!bots?.value.some((b) => b.name === name),
     botOfItem(uid: string): string | null {

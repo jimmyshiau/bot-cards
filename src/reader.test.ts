@@ -149,15 +149,19 @@ test('figures are read once at a time, shared for a few seconds, and a failed re
     return reading
   }
   const [a, b] = await Promise.all([r.readUsage(), r.readUsage()])
-  assert.deepEqual([a['Bot 1'].cpu, a === b, reads], [10, true, 1])
+  assert.deepEqual([a['Bot 1'].cpu, b['Bot 1'].cpu, reads], [10, 10, 1])
   await r.readUsage()
   assert.equal(reads, 1)
   o.now += 10_000
   down = true
   await assert.rejects(r.readUsage())
   assert.equal((await r.read()).bots.length, 16)
+  // Not again at once: the panel asks twice, for the bots and for the computer.
+  await assert.rejects(r.readDiagnostics())
+  assert.equal(reads, 2)
+  o.now += 10_000
   down = false
-  await r.readUsage()
+  await Promise.all([r.readUsage(), r.readDiagnostics()])
   assert.equal(reads, 3)
 })
 

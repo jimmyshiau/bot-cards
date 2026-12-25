@@ -65,3 +65,9 @@ test('small words', () => {
   assert.equal(timeAgo(0, 1), '')
   assert.equal(timeAgo(1, 5 * 60_000), '5m')
 })
+
+test('the computer cards show at first, and hiding them is remembered', () => {
+  assert.equal(mergePrefs(null).machine, true)
+  assert.equal(mergePrefs({ version: 2, filters: [] }).machine, true)
+  assert.equal(mergePrefs(JSON.parse(JSON.stringify({ ...mergePrefs(null), machine: false }))).machine, false)
+})

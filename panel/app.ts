@@ -4,6 +4,8 @@ import { createAskCard, moved, type AskCard } from './ask'
 import { createTalkBox, type TalkBox } from './talk'
 import { createReply, type Memory } from '../src/reply'
 import { dueToRead, type TalkRead } from '../src/talk'
+import { createGauges } from './machine'
+import { FRESH_MS } from '../src/machine'
 import { usageText, usageTip } from '../src/usage'
 import { STATUSES } from '../src/protocol'
 import type {
@@ -15,6 +17,7 @@ import type {
   BotCard,
   ChatCard,
   ItemCard,
+  Machine,
   OpenRequest,
   OpenResult,
   Status,
@@ -94,7 +97,7 @@ async function refresh(): Promise<void> {
     render()
     showErrors(board.errors)
     loadAvatars(board)
-    void loadUsage()
+    loadUsage()
   } catch (e: any) {
     showErrors([`Board: ${e?.message ?? e}`])
   } finally {
@@ -122,29 +125,53 @@ function loadAvatars(b: Board): void {
 }
 
 const USAGE_MS = 10_000
-const USAGE_KEPT_MS = 30_000
-let usage: { at: number; value: Usage } | null = null
-let usageAskedAt = 0
-let usagePending = false
 
-/** Every 10 seconds while the panel is visible. A failed read only leaves the last figures to run out. */
-async function loadUsage(): Promise<void> {
-  if (document.hidden || !board || usagePending || Date.now() - usageAskedAt < USAGE_MS - 200) return
-  usagePending = true
-  usageAskedAt = Date.now()
-  try {
-    usage = { value: (await orca.plugin.request('usage.get', {}, { timeoutMs: 20_000 })) as Usage, at: Date.now() }
-  } catch {
-    // Shown again when a read works.
-  } finally {
-    usagePending = false
-    fillUsage()
+/** Asks every 10 seconds while the panel is visible, once at a time. A failed read only lets the last one run out. */
+function everyTen<T>(method: string, got: (value: T) => void, ready = () => true): () => void {
+  let askedAt = 0
+  let waiting = false
+  return () => {
+    if (document.hidden || waiting || !ready() || Date.now() - askedAt < USAGE_MS - 200) return
+    waiting = true
+    askedAt = Date.now()
+    orca.plugin
+      .request(method, {}, { timeoutMs: 20_000 })
+      .then(got)
+      .catch(() => {})
+      .finally(() => (waiting = false))
   }
+}
+
+let usage: { at: number; value: Usage } | null = null
+const loadUsage = everyTen<Usage>(
+  'usage.get',
+  (value) => {
+    usage = { at: Date.now(), value }
+    fillUsage()
+  },
+  () => !!board
+)
+
+let machine: { at: number; value: Machine } | null = null
+const drawGauges = createGauges($('gauges'))
+const loadMachine = everyTen<Machine>('machine.get', (value) => {
+  machine = { at: Date.now(), value }
+  fillMachine()
+})
+const fillMachine = () => drawGauges(machine && Date.now() - machine.at < FRESH_MS ? machine.value : null)
+
+function showGauges(): void {
+  const button = $('gauges-toggle')
+  const label = prefs.machine ? 'Hide computer usage' : 'Show computer usage'
+  $('gauges').hidden = !prefs.machine
+  button.title = label
+  button.setAttribute('aria-label', label)
+  button.setAttribute('aria-pressed', String(prefs.machine))
 }
 
 /** Written into the cards in place, so new figures never redraw the list. */
 function fillUsage(): void {
-  const now = usage && Date.now() - usage.at < USAGE_KEPT_MS ? usage.value : {}
+  const now = usage && Date.now() - usage.at < FRESH_MS ? usage.value : {}
   for (const el of list.querySelectorAll<HTMLElement>('[data-usage]')) {
     const of = now[el.dataset.usage!]
     const [text, tip] = of ? [usageText(of), usageTip(of)] : ['', '']
@@ -475,7 +502,9 @@ for (const type of ['pointermove', 'pointerdown', 'keydown', 'input']) {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return undoAll()
   fillUsage()
-  void loadUsage()
+  fillMachine()
+  loadUsage()
+  loadMachine()
 })
 window.addEventListener('pagehide', undoAll)
 window.addEventListener('resize', () => asks.forEach(({ card }) => card.fit()))
@@ -577,12 +606,23 @@ $('chips').addEventListener('click', (event) => {
   if (el) savePrefs(toggleFilter(prefs, el.dataset.s as Status))
 })
 
+$('gauges-toggle').addEventListener('click', () => {
+  savePrefs({ ...prefs, machine: !prefs.machine })
+  showGauges()
+})
+
 orca.plugin.on('board.changed', () => void refresh())
 setInterval(() => {
   tickPulse()
   fillUsage()
+  fillMachine()
   if (!document.hidden && !pending) void refresh()
 }, POLL_MS)
-setInterval(() => void loadUsage(), USAGE_MS)
+setInterval(() => {
+  loadUsage()
+  loadMachine()
+}, USAGE_MS)
+showGauges()
+loadMachine()
 render()
 void refresh()

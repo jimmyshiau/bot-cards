@@ -1,5 +1,5 @@
 // Draws the panel in a headless Chrome with made-up data, checks clicks and keys, and saves PNGs.
-//   node dev/shots.mjs [out-folder] [--only=panel|usage|answer|answers|messages|messages2|wide|scrollbar]      CHROME=<path to a Chrome or Chromium binary>
+//   node dev/shots.mjs [out-folder] [--only=panel|machine|usage|answer|answers|messages|messages2|wide|scrollbar]      CHROME=<path to a Chrome or Chromium binary>
 // Needs Node 22.13 or newer. Development only; Orca never loads this file.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -21,7 +21,7 @@ const THEMES = {
   light: { background: '#ffffff', foreground: '#0a0a0a', card: '#ffffff', 'muted-foreground': '#737373', accent: '#f5f5f5', border: '#e5e5e5', ring: '#a1a1a1', destructive: '#e40014' }
 }
 const stub = (theme) => `<style>:root{${Object.entries(THEMES[theme]).map(([k, v]) => `--orca-${k}:${v}`).join(';')}}</style>
-<script>document.documentElement.className='${theme}';window.opened=[];window.answered=[];window.reads=[];window.more=0;window.failRead=false;window.usageReads=0;window.failUsage=false;window.beat=()=>{};
+<script>document.documentElement.className='${theme}';window.opened=[];window.answered=[];window.reads=[];window.more=0;window.failRead=false;window.usageReads=0;window.failUsage=false;window.machineReads=0;window.busyNow=[12,14.4];window.beat=()=>{};
 const data=import('/dev/fixtures.ts');const start=Date.now();window.shift=0;
 window.orca={plugin:{on(){},async request(name,input){
   const m=await data;
@@ -30,6 +30,7 @@ window.orca={plugin:{on(){},async request(name,input){
   if(name==='ask.answer'){window.answered.push(input);return{result:'sent',said:['(sent)']}}
   if(name==='talk.get'){window.reads.push(input.session);if(window.failRead)throw new Error('down');return (await import('/src/talk.ts')).pickTalk(m.sampleTalk(input.session,window.more),()=>'客服小幫手')}
   if(name==='usage.get'){window.usageReads++;if(window.failUsage)throw new Error('down');return m.sampleUsage(start)}
+  if(name==='machine.get'){window.machineReads++;if(window.failUsage)throw new Error('down');return m.sampleMachine(Date.now(),...window.busyNow)}
   if(name==='open'){window.opened.push(input);return{ok:true}}
   const hue=[...input.name].reduce((n,c)=>n+c.codePointAt(0)*7,0)%360;
   return{src:null,color:'hsl('+hue+' 35% 32%)'}}}}</script>`
@@ -174,6 +175,33 @@ try {
   const MANY = '.item:has([data-ask$="e12"])'
   const sent = () => js('window.answered.length')
   const phase = (card) => js(`document.querySelector('${card} .ask').dataset.phase`)
+  if (part('machine')) {
+    const boxes = () => js(`[...document.querySelectorAll('.gauge')].map(e=>{const r=e.getBoundingClientRect();return{top:r.top,left:r.left,width:r.width,cut:[...e.children].some(c=>c.scrollWidth>c.clientWidth+1&&c.clientWidth)}})`)
+    for (const width of [380, 400, 640]) {
+      await show(width, 'dark', null)
+      const [a, b] = await boxes()
+      check(`${width}px: two cards side by side, of one width, nothing cut`, a.top === b.top && a.left < b.left && Math.abs(a.width - b.width) < 1 && !a.cut && !b.cut, [a, b])
+    }
+    await show(380, 'dark', null)
+    const words = () => js(`document.getElementById('gauges').innerText.split(/\\s*\\n\\s*/).join('|')`)
+    check('CPU and memory of the computer', (await words()) === 'CPU|12%|Memory|14.4 / 24 GB|60%', await words())
+    check('the line has a gap', await js(`[...document.querySelectorAll('.gauge path')].every(e=>e.getAttribute('d').split('M').length===3)`))
+    const button = () => js(`(()=>{const b=document.getElementById('gauges-toggle');return[b.title,b.getAttribute('aria-label'),b.getAttribute('aria-pressed'),document.getElementById('gauges').offsetHeight>0].join('|')})()`)
+    const top = () => js(`document.getElementById('list').getBoundingClientRect().top`)
+    check('the button says what it does', (await button()) === 'Hide computer usage|Hide computer usage|true|true', await button())
+    const was = await top()
+    await js(`document.getElementById('gauges-toggle').focus()`)
+    await key('Enter', 'Enter')
+    check('it hides the cards, and they take no space', (await button()) === 'Show computer usage|Show computer usage|false|false' && (await top()) < was - 40, [await button(), was, await top()])
+    check('the bot cards keep their figures', (await js(`document.querySelector('.usage').textContent`)) !== '')
+    await cdp('Page.reload')
+    await settle()
+    check('the choice is remembered', (await button()).endsWith('false|false'), await button())
+    await js(`document.getElementById('gauges-toggle').click();window.busyNow=[91,20.3]`)
+    await wait(10_500)
+    check('amber from 85%, for that figure only', await js(`[...document.querySelectorAll('.gauge-now')].map(e=>e.textContent+e.classList.contains('high')).join()`) === '91%true,85%true', await words())
+  }
+
   if (part('usage')) {
     await show(380, 'dark', null)
     const shown = () => js(`document.querySelector('.usage').textContent`)
@@ -181,14 +209,14 @@ try {
     const first = await js('window.usageReads')
     await hide(true)
     await wait(11_000)
-    check('a hidden panel reads no figures', first === 1 && (await js('window.usageReads')) === 1, await js('window.usageReads'))
+    check('a hidden panel reads no figures', first === 1 && (await js('window.usageReads')) === 1 && (await js('window.machineReads')) === 1, await js('[window.usageReads,window.machineReads]'))
     await js('window.failUsage=true')
     await hide(false)
     await wait(12_000)
     check('it reads again every 10 seconds once visible', (await js('window.usageReads')) >= 2 && (await js('window.usageReads')) <= 3, await js('window.usageReads'))
     check('a failed read keeps the last figures', (await shown()) !== '')
     await wait(12_000)
-    check('and hides them after 30 seconds, with the cards still there', (await shown()) === '' && (await js(`document.querySelectorAll('.card').length`)) === 5, await shown())
+    check('and hides them after 30 seconds, with the cards still there', (await shown()) === '' && (await js(`document.querySelectorAll('.card').length`)) === 5 && (await js(`document.querySelector('.gauge-now').textContent`)) === '–', await shown())
   }
 
   if (part('answer')) {

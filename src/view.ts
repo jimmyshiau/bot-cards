@@ -6,6 +6,8 @@ export type Prefs = {
   filters: Status[]
   /** The choices this version knows: 2 added Waiting. */
   version: 2
+  /** The computer's CPU and memory at the top. */
+  machine: boolean
   /** Folded cards by key (`bot:<id>`); every card starts open. */
   folded: Record<string, boolean>
 }
@@ -18,6 +20,7 @@ export function mergePrefs(saved: unknown): Prefs {
   const addWaiting = s.version !== 2 && !!s.filters?.length
   return {
     version: 2,
+    machine: s.machine !== false,
     // A saved empty list is a choice (show everything); only a first open gets the defaults.
     filters: Array.isArray(s.filters) ? STATUSES.filter((f) => s.filters!.includes(f) || (addWaiting && f === 'waiting')) : [...FIRST_FILTERS],
     folded: Object.fromEntries(Object.entries(s.folded ?? {}).filter(([, v]) => v === true))

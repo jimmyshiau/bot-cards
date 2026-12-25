@@ -4,6 +4,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { createAnswers } from './answers'
 import { botAvatar } from './avatars'
 import { orcaJson } from './cli'
+import { createComputer } from './computer'
 import { sessionIdOfPane, type RawWorkspace } from './model'
 import { openTarget } from './open'
 import type { AnswerRequest, Board, OpenRequest, OpenResult, TalkView } from './protocol'
@@ -19,6 +20,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     workspaces: async () => (await orca.host.call('workspace.list', {})).workspaces as RawWorkspace[]
   })
   const answers = createAnswers({ run: orcaJson, botOf: reader.botOfItem, chatOpen: reader.chatOpen })
+  const computer = createComputer({ reading: reader.readDiagnostics })
   let board: { at: number; value: Board } | undefined
   /** Kept when `board` is dropped: whose messages may be read, and their names. */
   let shown: Board | null = null
@@ -69,6 +71,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('usage.get', () => reader.readUsage() as any)
+  orca.panels.handle('machine.get', () => computer.read() as any)
 
   orca.panels.handle('avatar.get', (input) => botAvatar(String((input as any)?.name ?? '')) as any)
 

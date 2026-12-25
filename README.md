@@ -7,10 +7,15 @@ of each chat, and the workers on each item.
 
 Based on Mission Control 0.2.0 by Junior Sartori (MIT): its look, its
 status rules and its way of reading Orca. How items and their worker links are read, how questions are
-answered on the card, and how an agent's messages are shown, follow [Fleet Flow](https://github.com/ClayGao/orca-fleet-flow) by ClayGao (MIT). See [LICENSE](LICENSE).
+answered on the card, and how an agent's messages are shown, follow [Fleet Flow](https://github.com/ClayGao/orca-fleet-flow) by ClayGao (MIT).
+The computer's CPU figure and the small charts are from
+[Agent Monitor Mimamori](https://github.com/0xskars/agent-monitor-mimamori) by 0xskars (MIT). See [LICENSE](LICENSE).
 
 ## What it shows
 
+- **This computer's CPU and memory** at the top, with the last 15 minutes as a line; a gap means nothing was read.
+  The button at the end of the title line hides and shows them, and the choice is remembered. The lines are kept in
+  memory only. Unlike the figures on the bot cards, these are the whole computer's.
 - **Filters:** Working, Needs you, Done, Waiting, Idle, Failed. Counts are bot chats, by their strongest
   status; Waiting counts the waiting and planned items themselves. With Waiting on, a chat with such an item
   shows whatever its status; if nothing else lets it through, only those items show, under a gray title. With
@@ -78,7 +83,7 @@ only these `orca` commands (all with `--json`):
 | `orchestration dispatch-show --task <id>` | once per worker and state, at most 16 a refresh |
 | `orchestration task-list --run <id>` | when a worker on screen has no title yet |
 | `agent read <session> --limit 60` | reads an agent's messages: only for a card whose arrow you opened, as described above |
-| `diagnostics memory` | every 10 s while the panel is visible |
+| `diagnostics memory` | every 10 s while the panel is visible, for the bot cards and the computer's memory |
 | `bot list` | once a minute |
 | `bot chats --bot <name> --all` | per bot, every 30 s or when one of its chats changes state |
 | `bot item list --bot <name> --limit 100 [--cursor <c>]` | per bot, every 20 s or when one of its chats changes state |
