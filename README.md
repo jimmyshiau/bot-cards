@@ -23,6 +23,9 @@ their levels, colors and look, and how a Mac's memory is counted, are from
   pressure: Strained on warning, Critical on critical, and Busy from 90% used.
   The button at the end of the title line hides and shows them, and the choice is remembered. The lines are kept in
   memory only. Unlike the figures on the bot cards, these are the whole computer's.
+- **The same two figures in the status bar**, as in `CPU 19% · RAM 69%`: yellow when either is Busy or Strained, red
+  when Critical, with the details in the tooltip. Pressing it, or the command "Bot Cards: Open", opens the panel.
+  Hiding the two cards hides it too.
 
   ![Each level, made-up data](docs/levels-380-dark.png)
   ![The same in light](docs/levels-380-light.png)
@@ -99,21 +102,21 @@ only these `orca` commands (all with `--json`):
 | `bot chats --bot <name> --all` | per bot, every 30 s or when one of its chats changes state |
 | `bot item list --bot <name> --limit 100 [--cursor <c>]` | per bot, every 20 s or when one of its chats changes state |
 | `bot item show <uid> [--after <event>]` | for a question on screen, when it appears or its item changes, and right before an answer is sent |
+| `plugin open <this plugin> --panel bot-cards` | only when you press the status bar item or run "Bot Cards: Open" |
 | `bot chats open --chat <id> --bot <name> --focus` | only when you click a chat, an item's title, a speech bubble or "Open chat" |
 | `agent send --id <chat> --text=<answer> [--retry-request <id>]` | **sends a message**: only when you answer a question; the retry only when you press "Try again" |
 
 ### In the background
 
-While its worker runs, the plugin records this computer's CPU and memory every 10 s, with the panel open or not, so the
-two charts are there when you open it. That is Node's `os` and, on a Mac, two system programs: `/usr/bin/vm_stat`, and
+The plugin records this computer's CPU and memory every 10 s for as long as it is enabled, with the panel open or not,
+for the status bar item and so that the two charts are there when you open the panel. That is Node's `os` and, on a
+Mac, two system programs: `/usr/bin/vm_stat`, and
 `/usr/sbin/sysctl -n hw.memsize vm.swapusage kern.memorystatus_vm_pressure_level`. The last 15 minutes are kept in
 memory only. Everything else above runs only while the panel is visible or when you press something.
 
-To stop it, hide the two cards with the button at the end of the title line; showing them starts it again. After the
-worker starts anew it records until a panel is opened and tells it that the cards are hidden.
-
-Orca starts the worker on the first agent or workspace event or the first open panel, not with Orca itself, and stops
-it after about 5 minutes without either. The charts then begin anew.
+To stop it, hide the two cards with the button at the end of the title line. That hides the status bar item as well;
+showing the cards brings all of it back. After Orca restarts, the item shows and the recording runs until a panel is
+opened and tells the worker that the cards are hidden.
 
 At most 6 old bot copies are refreshed in one round. For bot pictures it reads `~/.orca/bots/*/bot.json`,
 `avatar.png` and Orca's own mascot images; on a Mac, `/usr/bin/sips` shrinks uploaded pictures.

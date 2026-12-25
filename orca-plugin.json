@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "bot-cards",
   "name": "Bot Cards",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "One card per bot, with the work items and workers that belong to each of its chats drawn inside it.",
   "icon": "media/logo.png",
   "author": {
@@ -27,6 +27,20 @@
           "mode": "stroke"
         },
         "entry": "panel/index.html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "bot-cards.open",
+        "title": "Bot Cards: Open"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "computer",
+        "text": "CPU – · RAM –",
+        "tooltip": "Bot Cards",
+        "command": "bot-cards.open"
       }
     ],
     "events": [

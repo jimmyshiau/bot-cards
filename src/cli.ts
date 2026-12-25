@@ -37,8 +37,8 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const CURSOR = /^[^-\s]\S{0,399}$/
 
 /**
- * Only these commands run, word for word. All read, except the last three: `bot chats open` shows a chat
- * you clicked, and `agent send` sends the answer you pressed or typed.
+ * Only these commands run, word for word. All read, except the last four: `plugin open` shows this plugin's
+ * own panel, `bot chats open` shows a chat you clicked, and `agent send` sends the answer you pressed or typed.
  */
 const COMMANDS: ReadonlyArray<ReadonlyArray<string | RegExp>> = [
   ['bot', 'list'],
@@ -54,6 +54,7 @@ const COMMANDS: ReadonlyArray<ReadonlyArray<string | RegExp>> = [
   ['orchestration', 'worker-list', '--terminal-state', /^(active|retained|reclaimable)$/, '--limit', '100'],
   ['orchestration', 'dispatch-show', '--task', /^task_[\w-]{1,64}$/],
   ['orchestration', 'task-list', '--run', /^run_[\w-]{1,64}$/],
+  ['plugin', 'open', /^(local|jimmyshiau)\.bot-cards$/, '--panel', 'bot-cards'],
   ['bot', 'chats', 'open', '--chat', ID, '--bot', BOT, '--focus'],
   // One argument, so the text can never become another option, and never a slash command.
   ['agent', 'send', '--id', /^orca_session_id:[0-9a-f-]{36}$/, /^--text=[^/\s]/],

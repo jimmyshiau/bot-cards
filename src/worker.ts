@@ -1,5 +1,5 @@
 // Bot Cards' worker: builds the board and answers the panel. It acts only on a press: it shows a chat or
-// a workspace you clicked, and sends the answer you gave to a question to the chat that asked it.
+// a workspace you clicked, opens its panel, and sends the answer you gave to a question to the chat that asked it.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createAnswers } from './answers'
 import { botAvatar } from './avatars'
@@ -10,6 +10,7 @@ import { sessionIdOfPane, type RawWorkspace } from './model'
 import { openTarget } from './open'
 import type { AnswerRequest, Board, Machine, OpenRequest, OpenResult, TalkView } from './protocol'
 import { createReader } from './reader'
+import { OPEN_COMMAND, STATUS_ID, openPanel, statusItem } from './status'
 import { readTalk } from './talks'
 
 const BOARD_TTL = 1_000
@@ -28,10 +29,25 @@ export default function activate(orca: OrcaWorkerApi): void {
     workspaces: async () => (await orca.host.call('workspace.list', {})).workspaces as RawWorkspace[]
   })
   const answers = createAnswers({ run: orcaJson, botOf: reader.botOfItem, chatOpen: reader.chatOpen })
-  const computer = createComputer({ memory: createMemory() })
+  const computer = createComputer({ memory: createMemory(), onRead: () => drawStatus() })
   stop = computer.stop
+  let recording = false
+
+  // An Orca without a window has no status bar; the panel works all the same.
+  const drawStatus = () =>
+    void orca.host.call('statusBar.update', { id: STATUS_ID, ...statusItem(computer.latest()), visible: recording }).catch(() => {})
+
+  /** The two cards, the status bar item and the recording go together. */
+  function record(on: boolean): void {
+    if (on === recording) return
+    recording = on
+    if (on) computer.start()
+    else computer.stop()
+    drawStatus()
+  }
   // Until a panel says that its two cards are hidden; nothing tells the worker before.
-  computer.start()
+  record(true)
+  orca.commands.register(OPEN_COMMAND, () => openPanel(orcaJson, import.meta.url))
   let board: { at: number; value: Board } | undefined
   /** Kept when `board` is dropped: whose messages may be read, and their names. */
   let shown: Board | null = null
@@ -83,12 +99,9 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('usage.get', () => reader.readUsage() as any)
   orca.panels.handle('machine.get', (input): Promise<Machine | null> => {
-    if ((input as any)?.shown === false) {
-      computer.stop()
-      return Promise.resolve(null) as any
-    }
-    computer.start()
-    return computer.read() as any
+    const shown = (input as any)?.shown !== false
+    record(shown)
+    return (shown ? computer.read() : Promise.resolve(null)) as any
   })
 
   orca.panels.handle('avatar.get', (input) => botAvatar(String((input as any)?.name ?? '')) as any)

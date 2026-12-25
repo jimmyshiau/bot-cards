@@ -21,6 +21,8 @@ export type ComputerDeps = {
   now?: () => number
   wait?: (ms: number) => Promise<void>
   every?: (fn: () => void, ms: number) => () => void
+  /** After each reading. */
+  onRead?: () => void
 }
 
 export function createComputer({
@@ -28,7 +30,8 @@ export function createComputer({
   cores = cpus,
   now = Date.now,
   wait = (ms) => new Promise((done) => void setTimeout(done, ms)),
-  every = repeat
+  every = repeat,
+  onRead = () => {}
 }: ComputerDeps) {
   let machine: Machine = { at: 0, cores: 0, total: null, samples: [] }
   let before: (CpuTimes & { at: number }) | null = null
@@ -59,6 +62,7 @@ export function createComputer({
       total,
       samples: keepRecent([...machine.samples, { at, cpu, used, ...mac }], at)
     }
+    onRead()
     return machine
   }
 
@@ -77,6 +81,8 @@ export function createComputer({
       stopTimer?.()
       stopTimer = null
     },
+    /** The last reading, or null without a recent one. */
+    latest: () => (isRecent() ? machine : null),
     /** What was recorded, at once; only without a recent reading (just started, or just awake) it takes one first. */
     read: (): Promise<Machine> => (isRecent() ? Promise.resolve(machine) : take())
   }
