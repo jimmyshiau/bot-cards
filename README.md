@@ -9,13 +9,22 @@ Based on Mission Control 0.2.0 by Junior Sartori (MIT): its look, its
 status rules and its way of reading Orca. How items and their worker links are read, how questions are
 answered on the card, and how an agent's messages are shown, follow [Fleet Flow](https://github.com/ClayGao/orca-fleet-flow) by ClayGao (MIT).
 The computer's CPU figure and the small charts are from
-[Agent Monitor Mimamori](https://github.com/0xskars/agent-monitor-mimamori) by 0xskars (MIT). See [LICENSE](LICENSE).
+[Agent Monitor Mimamori](https://github.com/0xskars/agent-monitor-mimamori) by 0xskars (MIT);
+their levels, colors and look, and how a Mac's memory is counted, are from
+[Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor) by mswdev (MIT). See [LICENSE](LICENSE).
 
 ## What it shows
 
 - **This computer's CPU and memory** at the top, with the last 15 minutes as a line; a gap means nothing was read.
+  Colors give the level, and the tooltip names it: OK, Busy (CPU from 70%, memory from 75%), Strained (85%, 88%)
+  and Critical (95%). On a Mac, memory is counted as Activity Monitor does, and its level follows the kernel's memory
+  pressure: Strained on warning, Critical on critical, and Busy from 90% used.
   The button at the end of the title line hides and shows them, and the choice is remembered. The lines are kept in
   memory only. Unlike the figures on the bot cards, these are the whole computer's.
+
+  ![Each level, made-up data](docs/levels-380-dark.png)
+  ![The same in light](docs/levels-380-light.png)
+
 - **Filters:** Working, Needs you, Done, Waiting, Idle, Failed. Counts are bot chats, by their strongest
   status; Waiting counts the waiting and planned items themselves. With Waiting on, a chat with such an item
   shows whatever its status; if nothing else lets it through, only those items show, under a gray title. With
@@ -83,13 +92,16 @@ only these `orca` commands (all with `--json`):
 | `orchestration dispatch-show --task <id>` | once per worker and state, at most 16 a refresh |
 | `orchestration task-list --run <id>` | when a worker on screen has no title yet |
 | `agent read <session> --limit 60` | reads an agent's messages: only for a card whose arrow you opened, as described above |
-| `diagnostics memory` | every 10 s while the panel is visible, for the bot cards and the computer's memory |
+| `diagnostics memory` | every 10 s while the panel is visible, for the bot cards, and for the computer's memory except on a Mac |
 | `bot list` | once a minute |
 | `bot chats --bot <name> --all` | per bot, every 30 s or when one of its chats changes state |
 | `bot item list --bot <name> --limit 100 [--cursor <c>]` | per bot, every 20 s or when one of its chats changes state |
 | `bot item show <uid> [--after <event>]` | for a question on screen, when it appears or its item changes, and right before an answer is sent |
 | `bot chats open --chat <id> --bot <name> --focus` | only when you click a chat, an item's title, a speech bubble or "Open chat" |
 | `agent send --id <chat> --text=<answer> [--retry-request <id>]` | **sends a message**: only when you answer a question; the retry only when you press "Try again" |
+
+On a Mac it also runs two system programs, every 10 s while the panel is visible, for the computer's memory:
+`/usr/bin/vm_stat`, and `/usr/sbin/sysctl -n hw.memsize vm.swapusage kern.memorystatus_vm_pressure_level`.
 
 At most 6 old bot copies are refreshed in one round. For bot pictures it reads `~/.orca/bots/*/bot.json`,
 `avatar.png` and Orca's own mascot images; on a Mac, `/usr/bin/sips` shrinks uploaded pictures.

@@ -1,7 +1,7 @@
 // Made-up bots, chats, items and workers for the browser preview. Nothing here is real.
 import { buildBoard, ownersOf, type BoardInputs, type RawAgent, type RawChat, type RawItem, type RawWorker } from '../src/model'
 import { usageOf } from '../src/usage'
-import type { AskView, Board, Machine, Usage } from '../src/protocol'
+import type { AskView, Board, Machine, Pressure, Usage } from '../src/protocol'
 
 const uidOf = (n: number) => `0a1b2c3d-0000-4000-8000-${String(n).padStart(12, '0')}`
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -109,13 +109,13 @@ export function sampleUsage(now: number): Usage {
 }
 
 /** 14 minutes of a made-up computer with 24 GB, and a pause of two minutes when the panel was closed. */
-export function sampleMachine(now: number, cpu = 12, usedGb = 14.4): Machine {
+export function sampleMachine(now: number, cpu = 12, usedGb = 14.4, pressure: Pressure = 'normal'): Machine {
   const GB = 1024 ** 3
   const samples = Array.from({ length: 85 }, (_, i) => {
     const wave = Math.sin(i / 4) * 9 + Math.sin(i / 1.7) * 6
-    return { at: now - (84 - i) * 10_000, cpu: 24 + wave + (i > 52 && i < 62 ? 45 : 0), used: (13.2 + i / 90 + wave / 30) * GB }
+    return { at: now - (84 - i) * 10_000, cpu: Math.min(99, 24 + wave + (i > 52 && i < 62 ? 45 : 0) + Math.max(0, cpu - 24) * (i / 84) ** 2), used: (13.2 + i / 90 + wave / 30 + (usedGb - 14.4) * (i / 84)) * GB, pressure: i > 66 ? pressure : ('normal' as const), swap: 2.1 * GB }
   }).filter((_, i) => i < 26 || i > 38)
-  return { at: now, total: 24 * GB, samples: [...samples.slice(0, -1), { at: now, cpu, used: usedGb * GB }] }
+  return { at: now, cores: 10, total: 24 * GB, samples: [...samples.slice(0, -1), { at: now, cpu, used: usedGb * GB, pressure, swap: 2.1 * GB }] }
 }
 
 const open = { block: null, state: 'open' as const, said: [], canRetry: false }

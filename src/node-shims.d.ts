@@ -25,6 +25,8 @@ declare module 'node:os' {
   export function tmpdir(): string
   export function homedir(): string
   export function cpus(): unknown[]
+  export function totalmem(): number
+  export function freemem(): number
 }
 declare module 'node:child_process' {
   export function execFile(

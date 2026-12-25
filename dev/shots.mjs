@@ -129,7 +129,7 @@ async function shoot(name, selector) {
   await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false })
   await settle()
   const clip = selector
-    ? { ...(await js(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).closest('.card').getBoundingClientRect();return{x:0,y:r.y-8,width:innerWidth,height:r.height+16}})()`)), scale: 1 }
+    ? { ...(await js(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).closest('.card, #levels').getBoundingClientRect();return{x:0,y:r.y-8,width:innerWidth,height:r.height+16}})()`)), scale: 1 }
     : undefined
   const { data } = await cdp('Page.captureScreenshot', { format: 'png', ...(clip ? { clip } : {}) })
   mkdirSync(out, { recursive: true })
@@ -177,15 +177,33 @@ try {
   const phase = (card) => js(`document.querySelector('${card} .ask').dataset.phase`)
   if (part('machine')) {
     const boxes = () => js(`[...document.querySelectorAll('.gauge')].map(e=>{const r=e.getBoundingClientRect();return{top:r.top,left:r.left,width:r.width,cut:[...e.children].some(c=>c.scrollWidth>c.clientWidth+1&&c.clientWidth)}})`)
-    for (const width of [380, 400, 640]) {
-      await show(width, 'dark', null)
-      const [a, b] = await boxes()
-      check(`${width}px: two cards side by side, of one width, nothing cut`, a.top === b.top && a.left < b.left && Math.abs(a.width - b.width) < 1 && !a.cut && !b.cut, [a, b])
+    const LEVEL_COLORS = { dark: ['#4ade80', '#facc15', '#fb923c', '#f87171'], light: ['#15803d', '#a16207', '#c2410c', '#b91c1c'] }
+    const rgb = (hex) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`
+    for (const theme of ['light', 'dark']) {
+      for (const width of [380, 400, 640]) {
+        await show(width, theme, null)
+        const [a, b] = await boxes()
+        check(`${width}px ${theme}: two cards side by side, of one width, nothing cut`, a.top === b.top && a.left < b.left && Math.abs(a.width - b.width) < 1 && !a.cut && !b.cut, [a, b])
+      }
+      // The four levels under each other, drawn by the panel's own code.
+      await show(380, theme, null)
+      const seen = await js(`(async()=>{const{createGauges}=await import('/panel/machine.ts');const{sampleMachine}=await import('/dev/fixtures.ts');
+        const g=document.getElementById('gauges');g.id='gauges-old';const box=document.createElement('div');box.id='levels';g.after(box);g.remove();
+        for(const v of [[12,14.4],[74,22.1],[88,19.7,'warning'],[97,23.2,'critical']]){const s=document.createElement('section');s.className='gauges';box.append(s);createGauges(s)(sampleMachine(Date.now(),...v))}
+        return [...box.querySelectorAll('.gauge')].map(e=>({name:e.getAttribute('aria-label'),now:getComputedStyle(e.querySelector('.gauge-now')).color,dot:getComputedStyle(e.querySelector('.gauge-dot')).stroke,chart:e.querySelector('svg').clientHeight,wide:e.clientWidth-e.querySelector('svg').clientWidth,lines:[...e.querySelectorAll('.gauge-line')].filter(p=>p.getAttribute('d')).map(p=>getComputedStyle(p).stroke)}))})()`)
+      const text = await js(`getComputedStyle(document.body).color`)
+      const colors = LEVEL_COLORS[theme].map(rgb)
+      check(`${theme}: each level has its color, and the number only above OK`, seen.every((e, i) => e.dot === colors[i >> 1] && e.now === (i < 2 ? text : colors[i >> 1])), seen)
+      check(`${theme}: the name says the level`, seen.every((e, i) => e.name.includes(`, ${['OK', 'Busy', 'Strained', 'Critical'][i >> 1]}, `)), seen.map((e) => e.name))
+      check(`${theme}: on a Mac the name says swap and pressure`, seen[5].name.endsWith('Swap used: 2.1 GB. Memory pressure: warning'), seen[5].name)
+      check(`${theme}: a critical line keeps the colors it went through`, seen[6].lines.join() === colors.join(), seen[6].lines)
+      check(`${theme}: the chart is 28 px high and as wide as its card`, seen.every((e) => e.chart === 28 && e.wide <= 16), seen)
+      await shoot(`levels-380-${theme}.png`, '#levels')
     }
     await show(380, 'dark', null)
     const words = () => js(`document.getElementById('gauges').innerText.split(/\\s*\\n\\s*/).join('|')`)
-    check('CPU and memory of the computer', (await words()) === 'CPU|12%|Memory|14.4 / 24 GB|60%', await words())
-    check('the line has a gap', await js(`[...document.querySelectorAll('.gauge path')].every(e=>e.getAttribute('d').split('M').length===3)`))
+    check('CPU and memory of the computer', (await words()) === 'CPU|12%|10 cores|Memory|60%|14.4 / 24 GB', await words())
+    check('the line has a gap', await js(`document.querySelector('.gauge:last-child .gauge-line').getAttribute('d').split('M').length===3`))
     const button = () => js(`(()=>{const b=document.getElementById('gauges-toggle');return[b.title,b.getAttribute('aria-label'),b.getAttribute('aria-pressed'),document.getElementById('gauges').offsetHeight>0].join('|')})()`)
     const top = () => js(`document.getElementById('list').getBoundingClientRect().top`)
     check('the button says what it does', (await button()) === 'Hide computer usage|Hide computer usage|true|true', await button())
@@ -197,9 +215,9 @@ try {
     await cdp('Page.reload')
     await settle()
     check('the choice is remembered', (await button()).endsWith('false|false'), await button())
-    await js(`document.getElementById('gauges-toggle').click();window.busyNow=[91,20.3]`)
+    await js(`document.getElementById('gauges-toggle').click();window.busyNow=[91,22.1]`)
     await wait(10_500)
-    check('amber from 85%, for that figure only', await js(`[...document.querySelectorAll('.gauge-now')].map(e=>e.textContent+e.classList.contains('high')).join()`) === '91%true,85%true', await words())
+    check('a new reading changes the level', await js(`[...document.querySelectorAll('.gauge')].map(e=>e.querySelector('.gauge-now').textContent+e.dataset.level).join()`) === '91%strained,92%busy', await words())
   }
 
   if (part('usage')) {

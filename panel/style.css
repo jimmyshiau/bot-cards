@@ -15,6 +15,12 @@
   --waiting: #7f93b0;
   --idle: color-mix(in srgb, var(--muted) 70%, transparent);
   --failed: var(--orca-destructive, #ef4444);
+
+  /* Levels of the computer's CPU and memory, from Fleet Monitor */
+  --level-ok: #4ade80;
+  --level-busy: #facc15;
+  --level-strained: #fb923c;
+  --level-critical: #f87171;
 }
 html {
   color-scheme: dark;
@@ -26,6 +32,10 @@ html.light {
   --needs: #b86e00;
   --done: #11834a;
   --waiting: #5a6f8e;
+  --level-ok: #15803d;
+  --level-busy: #a16207;
+  --level-strained: #c2410c;
+  --level-critical: #b91c1c;
 }
 
 * {
@@ -174,13 +184,10 @@ button {
   margin-top: 8px;
 }
 .gauge {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  column-gap: 8px;
-  row-gap: 2px;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-  padding: 5px 8px;
+  padding: 5px 8px 6px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: color-mix(in srgb, var(--surface) 70%, transparent);
@@ -192,30 +199,54 @@ button {
   color: var(--muted);
   white-space: nowrap;
 }
-.gauge-size {
-  text-align: right;
+.gauge-value {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
 }
 .gauge-now {
-  min-width: 40px;
   font-size: 16px;
   font-weight: 650;
-  line-height: 24px;
+  line-height: 22px;
 }
-.gauge-now.high {
-  color: var(--needs);
+[data-level='ok'] {
+  --level: var(--level-ok);
+}
+[data-level='busy'] {
+  --level: var(--level-busy);
+}
+[data-level='strained'] {
+  --level: var(--level-strained);
+}
+[data-level='critical'] {
+  --level: var(--level-critical);
+}
+.gauge[data-level]:not([data-level='ok'], [data-level='']) .gauge-now {
+  color: var(--level);
 }
 .gauge svg {
   width: 100%;
-  min-width: 0;
-  height: 24px;
+  height: 28px;
+  margin-top: 3px;
+  overflow: visible;
 }
-.gauge path {
+.gauge stop {
+  stop-color: var(--level);
+}
+.gauge stop:first-child {
+  stop-opacity: 0.4;
+}
+.gauge-line,
+.gauge-dot {
   fill: none;
-  stroke: var(--waiting);
-  stroke-width: 1.5;
+  stroke: var(--level);
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
+}
+.gauge-dot {
+  stroke-width: 6;
 }
 .errors {
   flex: none;

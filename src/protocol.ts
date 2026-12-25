@@ -112,11 +112,17 @@ export type BotUsage = { cpu: number; memory: number; parts: Array<{ name: strin
 /** By bot id; only bots with something running. */
 export type Usage = Record<string, BotUsage>
 
-/** One reading of the whole computer: `cpu` in percent of all cores, `used` memory in bytes; null when not read. */
-export type MachineSample = { at: number; cpu: number | null; used: number | null }
+/** How short of memory a Mac's kernel says it is. */
+export type Pressure = 'normal' | 'warning' | 'critical'
+
+/**
+ * One reading of the whole computer: `cpu` in percent of all cores, `used` memory in bytes; null when not read.
+ * Only a Mac has `pressure` and `swap` (bytes used).
+ */
+export type MachineSample = { at: number; cpu: number | null; used: number | null; pressure?: Pressure; swap?: number }
 
 /** The last 15 minutes, oldest first. `at`: the newest reading; `total`: all memory, in bytes. */
-export type Machine = { at: number; total: number | null; samples: MachineSample[] }
+export type Machine = { at: number; cores: number; total: number | null; samples: MachineSample[] }
 
 export type AskQuestion = {
   prompt: string

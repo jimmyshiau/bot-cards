@@ -3,6 +3,7 @@ MIT License
 Copyright (c) 2026 Junior Sartori (Mission Control, which this is based on)
 Copyright (c) 2026 ClayGao (Fleet Flow, https://github.com/ClayGao/orca-fleet-flow, which item reading, answering and messages are based on)
 Copyright (c) 2026 0xskars (Agent Monitor Mimamori, https://github.com/0xskars/agent-monitor-mimamori, which the CPU figure and charts are from)
+Copyright (c) 2026 mswdev (Fleet Monitor, https://github.com/mswdev/orca-fleet-monitor, which the CPU and memory levels and colors, and the count of a Mac's memory, are from)
 Copyright (c) 2026 jimmyshiau (Bot Cards changes)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
