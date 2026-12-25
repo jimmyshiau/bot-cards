@@ -1,6 +1,12 @@
-// Bot Cards panel: draws the worker's board, keeps it live, and handles filters, folding and clicks.
+// Bot Cards panel: draws the worker's board, keeps it live, and handles filters, folding, clicks
+// and answers.
+import { createAskCard, moved, type AskCard } from './ask'
+import { createReply, type Memory } from '../src/reply'
 import { STATUSES } from '../src/protocol'
 import type {
+  AnswerRequest,
+  AnswerResult,
+  AskView,
   Board,
   BotAvatar,
   BotCard,
@@ -60,7 +66,7 @@ function savePrefs(next: Prefs): void {
   } catch {
     // A page without storage still works; choices last until it closes.
   }
-  render()
+  render(true)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -128,13 +134,21 @@ const esc = (s: unknown) =>
 function draw(el: HTMLElement, html: string): void {
   if (drawn.get(el) === html) return
   drawn.set(el, html)
-  const key = el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined
+  const active = el.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null
+  const key = active?.dataset.key
   el.innerHTML = html
+  if (el === list) {
+    placeAsks()
+    moved()
+    // A question card is the same element before and after, text box and all.
+    if (active?.isConnected) active.focus({ preventScroll: true })
+  }
   if (key) [...el.querySelectorAll<HTMLElement>('[data-key]')].find((x) => x.dataset.key === key)?.focus({ preventScroll: true })
 }
 const drawn = new Map<HTMLElement, string>()
 
-function render(): void {
+/** `own`: the person asked for it. Otherwise the list waits while they are busy with a question. */
+function render(own = false): void {
   tickPulse()
   const counts = board ? countStatuses(board) : null
   draw(
@@ -148,6 +162,7 @@ function render(): void {
     draw(list, '<p class="empty">Reading Orca…</p>')
     return
   }
+  if (!own && busyWithQuestion()) return
   targets = new Map()
   const bots = visibleBots(board, prefs)
   const chatCount = board.bots.reduce((n, b) => n + b.chats.length, 0)
@@ -156,6 +171,7 @@ function render(): void {
     section('Bots', `${board.bots.length} bots · ${chatCount} open`) +
       (bots.map(({ bot, chats }) => botCard(bot, chats)).join('') || '<p class="empty">No bots match.</p>')
   )
+  updateAsks(board)
 }
 
 function showErrors(errors: string[]): void {
@@ -238,21 +254,35 @@ function chatLine(chat: ChatCard): string {
 function chatBlock(chat: ChatCard): string {
   const inside =
     chat.items.map((i) => itemCard(i, chat)).join('') + chat.workers.map(workerCard).join('') + finished(chat.finished)
-  return `<div class="chat">${chatLine(chat)}${inside ? `<div class="nest">${inside}</div>` : ''}</div>`
+  return `<div class="chat"><div class="chat-line">${chatLine(chat)}${chatButton(`chat-open:${chat.id}`, chat.open)}</div>${inside ? `<div class="nest">${inside}</div>` : ''}</div>`
+}
+
+/** The speech bubble: opens the chat. */
+function chatButton(key: string, open: OpenRequest | null): string {
+  if (!open) return ''
+  targets.set(key, open)
+  return `<button class="chat-open" data-key="${esc(key)}" data-act="open" title="Open chat" aria-label="Open chat"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h9A1.5 1.5 0 0 1 14 4v5.5a1.5 1.5 0 0 1-1.5 1.5H7.5L4.5 13.5V11h-1A1.5 1.5 0 0 1 2 9.5V4a1.5 1.5 0 0 1 1.5-1.5Z"/></svg></button>`
 }
 
 function itemCard(item: ItemCard, chat: ChatCard): string {
-  const head = opener(
+  const title = opener(
     `item:${item.id}`,
     item.open,
-    'item-head',
+    'item-title',
     tip(`#${item.number} ${item.title}`, `opens “${chat.title}”`, item.at),
-    `<span class="line1">${dot(item.status)}${state(item.status, item.word)}${when(item.at)}</span>` +
-      `<span class="item-title">${esc(item.title)}</span>` +
-      `${item.note ? `<span class="note">${esc(item.note)}</span>` : ''}`
+    `<span>${esc(item.title)}</span>`
   )
+  const note = item.ask
+    ? `<div data-ask="${esc(askKey(item.ask))}"></div>`
+    : item.note
+      ? `<p class="note">${esc(item.note)}</p>`
+      : ''
   const inside = item.workers.map(workerCard).join('') + finished(item.finished)
-  return `<div class="item" data-s="${item.status}">${head}${inside ? `<div class="nest">${inside}</div>` : ''}</div>`
+  return (
+    `<div class="item" data-s="${item.status}"><div class="item-head">` +
+    `<div class="line1">${dot(item.status)}${state(item.status, item.word)}${when(item.at)}${chatButton(`item-open:${item.id}`, item.open)}</div>` +
+    `${title}${note}</div>${inside ? `<div class="nest">${inside}</div>` : ''}</div>`
+  )
 }
 
 function workerCard(w: WorkerCard): string {
@@ -265,6 +295,128 @@ function workerCard(w: WorkerCard): string {
       `<span class="worker-title">${esc(w.title)}</span>`
   )
 }
+
+// ------------------------------------------------------------------------------------------------
+// Questions. Each keeps one element for as long as its item asks it, so a redraw loses nothing.
+
+const ANSWERS_KEY = 'bot-cards.answers.v1'
+const MAX_REMEMBERED = 200
+/** Someone who stopped moving and typing this long ago is not busy with a question any more. */
+const BUSY_MS = 60_000
+
+type AskEntry = { card: AskCard; item: ItemCard; readFor: string }
+const asks = new Map<string, AskEntry>()
+let touchedAt = 0
+
+const askKey = (ask: { uid: string; event: string }) => `${ask.uid}|${ask.event}`
+
+type Remembered = Record<string, { state: 'sent' | 'unsure'; said: string[] }>
+/** Which questions an answer went out for. Shared by every open panel, and kept when Orca restarts. */
+const memory: Memory = {
+  get(key) {
+    return { ...remembered(), ...noted }[key] ?? null
+  },
+  set(key, value) {
+    if (value) noted[key] = value
+    else delete noted[key]
+    const { [key]: _, ...rest } = remembered()
+    const kept = Object.entries(rest).slice(1 - MAX_REMEMBERED)
+    try {
+      localStorage.setItem(ANSWERS_KEY, JSON.stringify(Object.fromEntries(value ? [...kept, [key, value]] : kept)))
+    } catch {
+      // Without storage this panel and the worker still remember, until both are gone.
+    }
+  }
+}
+const noted: Remembered = {}
+function remembered(): Remembered {
+  try {
+    return JSON.parse(localStorage.getItem(ANSWERS_KEY) ?? '{}') ?? {}
+  } catch {
+    return {}
+  }
+}
+
+function after(fn: () => void, ms: number): () => void {
+  const due = Date.now() + ms
+  // A computer that slept through the countdown must not send when it wakes.
+  const timer = setTimeout(() => (Date.now() - due > 2000 ? undoAll() : fn()), ms)
+  return () => clearTimeout(timer)
+}
+
+function undoAll(): void {
+  for (const { card } of asks.values()) card.reply.undo()
+}
+
+/** Pointing at a question card, typing in it, or waiting out its countdown. */
+function busyWithQuestion(): boolean {
+  if ([...asks.values()].some(({ card }) => card.reply.at.phase === 'pending' && card.el.isConnected)) return true
+  if (Date.now() - touchedAt > BUSY_MS) return false
+  return !!list.querySelector('.item:hover .ask') || !!document.activeElement?.closest('.ask-type')
+}
+
+function createAsk(ask: { uid: string; event: string }, item: ItemCard): AskEntry {
+  const reply = createReply({
+    ...ask,
+    get: (uid) => orca.plugin.request('ask.get', { uid }, { timeoutMs: 60_000 }) as Promise<AskView>,
+    answer: (req: AnswerRequest) => orca.plugin.request('ask.answer', req, { timeoutMs: 120_000 }) as Promise<AnswerResult>,
+    memory,
+    after,
+    changed(own) {
+      if (!own) return render()
+      entry.card.draw()
+      if (reply.at.phase === 'sent') void refresh()
+    }
+  })
+  const card = createAskCard(reply, () => entry.item.note ?? '', () => {
+    if (entry.item.open) void open(entry.item.open)
+  })
+  const entry: AskEntry = { card, item, readFor: '' }
+  return entry
+}
+
+/** Puts the question elements into the freshly drawn list. */
+function placeAsks(): void {
+  for (const slot of list.querySelectorAll<HTMLElement>('[data-ask]')) {
+    const entry = asks.get(slot.dataset.ask!)
+    if (entry) slot.append(entry.card.el)
+  }
+}
+
+function updateAsks(b: Board): void {
+  const items = b.bots.flatMap((bot) => bot.chats).flatMap((chat) => chat.items)
+  const open = new Set<string>()
+  for (const item of items) {
+    if (!item.ask) continue
+    const key = askKey(item.ask)
+    open.add(key)
+    let entry = asks.get(key)
+    if (!entry) asks.set(key, (entry = createAsk(item.ask, item)))
+    entry.item = item
+  }
+  placeAsks()
+  for (const [key, entry] of asks) {
+    const shown = open.has(key) && entry.card.el.isConnected
+    // A countdown nobody can see, or stop, does not go on.
+    if (!shown) entry.card.reply.undo()
+    if (!open.has(key)) asks.delete(key)
+    if (!shown) continue
+    entry.card.draw()
+    // Read once, and again when the item changed.
+    const now = JSON.stringify([entry.item.at, entry.item.open])
+    if (entry.readFor !== now) {
+      entry.readFor = now
+      void entry.card.reply.load()
+    }
+  }
+}
+
+for (const type of ['pointermove', 'pointerdown', 'keydown', 'input']) {
+  list.addEventListener(type, () => (touchedAt = Date.now()), { passive: true })
+}
+document.addEventListener('visibilitychange', () => document.hidden && undoAll())
+window.addEventListener('pagehide', undoAll)
+window.addEventListener('resize', () => asks.forEach(({ card }) => card.fit()))
 
 // ------------------------------------------------------------------------------------------------
 // Actions. Everything clickable is a button, so Tab, Enter and Space work without any key handling.

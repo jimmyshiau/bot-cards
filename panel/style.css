@@ -383,14 +383,17 @@ button.row:hover {
   width: 100%;
   padding: 5px 8px;
 }
-button.item-head:hover,
 button.worker:hover {
   background: var(--hover);
 }
 .item-head .when {
   margin-left: auto;
 }
-.item-title,
+button.item-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.item-title > span,
 .worker-title,
 .note {
   display: -webkit-box;
@@ -403,12 +406,10 @@ button.worker:hover {
   font-size: 12px;
 }
 .note {
+  margin: 0;
   -webkit-line-clamp: 3;
   font-size: 11px;
   color: var(--muted);
-}
-.item[data-s='needs-you'] .note {
-  color: var(--needs);
 }
 .item > .nest {
   padding: 0 6px 6px;
@@ -429,4 +430,216 @@ button.worker:hover {
 }
 .chat > .nest > .finished {
   padding: 0;
+}
+
+/* The speech bubble that opens a chat: always on an item, on a chat only while it is pointed at or focused */
+.chat-open {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: -2px -4px -2px -2px;
+  border-radius: 4px;
+  color: var(--muted);
+}
+.chat-open:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.chat-open svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+}
+.chat-line {
+  position: relative;
+}
+/* It takes the place of the time, so nothing on the line moves */
+.chat-line > .chat-open {
+  position: absolute;
+  top: 2px;
+  right: 8px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.chat-line:hover > .chat-open,
+.chat-line:has(:focus-visible) > .chat-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+.chat-line:hover .chat-open:hover {
+  background: color-mix(in srgb, var(--fg) 12%, var(--hover));
+}
+.chat-line:has(> .chat-open):hover .when,
+.chat-line:has(> .chat-open):has(:focus-visible) .when {
+  visibility: hidden;
+}
+
+/* A question answered on its card */
+.ask,
+.ask-group,
+.ask-status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.ask {
+  gap: 6px;
+  padding: 2px 0 3px;
+}
+.ask-context {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: pre-line;
+}
+.ask-context.whole {
+  -webkit-line-clamp: none;
+}
+.ask-link {
+  align-self: flex-start;
+  margin-top: -4px;
+  font-size: 11px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ask-q {
+  font-weight: 600;
+  color: var(--needs);
+  white-space: pre-line;
+}
+.ask-hint,
+.ask-detail,
+.ask-note {
+  font-size: 11px;
+  color: var(--muted);
+}
+.ask-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  width: 100%;
+  padding: 4px 7px 4px 5px;
+  border: 1px solid color-mix(in srgb, var(--fg) 18%, transparent);
+  border-radius: 5px;
+}
+.ask-option:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--muted);
+}
+.ask-option.on {
+  border-color: var(--needs);
+  background: color-mix(in srgb, var(--needs) 12%, transparent);
+}
+.ask-option:disabled:not(.on) {
+  opacity: 0.45;
+}
+.ask button:disabled {
+  cursor: default;
+}
+.ask-n {
+  flex: none;
+  min-width: 16px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  font: 10.5px/16px var(--mono);
+  text-align: center;
+}
+.ask-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ask-label {
+  white-space: pre-line;
+}
+.ask-star {
+  font-size: 10.5px;
+  color: var(--needs);
+}
+.ask-other {
+  border-style: dashed;
+  color: var(--muted);
+}
+.ask-type {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+}
+.ask-input {
+  flex: 1;
+  min-width: 0;
+  max-height: 140px;
+  padding: 4px 7px;
+  resize: none;
+  field-sizing: content;
+  border: 1px solid var(--ring);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+.ask-act {
+  flex: none;
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--fg) 25%, transparent);
+  border-radius: 5px;
+  font-size: 11.5px;
+}
+.ask-act:hover:not(:disabled) {
+  background: var(--hover);
+}
+.ask-act:disabled {
+  opacity: 0.45;
+}
+.ask-acts {
+  display: flex;
+  gap: 5px;
+}
+.ask-sending {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 7px 8px;
+  border: 1px solid var(--needs);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.ask-left {
+  flex: none;
+  font: 10.5px/1.3 var(--mono);
+  color: var(--needs);
+}
+.ask-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--needs);
+  transform-origin: 0 0;
+  animation: ask-bar 3s linear both;
+}
+@keyframes ask-bar {
+  to {
+    transform: scaleX(0);
+  }
+}
+.ask-note.good {
+  color: var(--done);
+}
+.ask-note.bad {
+  color: var(--needs);
 }

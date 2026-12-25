@@ -1,7 +1,8 @@
 // Made-up bots, chats, items and workers for the browser preview. Nothing here is real.
 import { buildBoard, type RawAgent, type RawChat, type RawItem, type RawWorker } from '../src/model'
-import type { Board } from '../src/protocol'
+import type { AskView, Board } from '../src/protocol'
 
+const uidOf = (n: number) => `0a1b2c3d-0000-4000-8000-${String(n).padStart(12, '0')}`
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
 export function sampleBoard(now: number): Board {
@@ -16,7 +17,7 @@ export function sampleBoard(now: number): Board {
     orcaSessionId: id(n), state, worktreeId: `r::/w/${ws}`, updatedAt: ago(min)
   })
   const item = (n: number, chatN: number, status: string, title: string, min: number, extra: Partial<RawItem> = {}): RawItem => ({
-    uid: `u${n}`, number: n, title, status, question: null, waitFor: null, chatId: id(chatN), lastActivityAt: ago(min), links: [], ...extra
+    uid: uidOf(n), number: n, title, status, question: null, questionEvent: null, waitFor: null, chatId: id(chatN), lastActivityAt: ago(min), links: [], ...extra
   })
   const link = (...refs: string[]) => refs.map((ref) => ({ ref, state: ref.startsWith('old') ? 'completed' : null, name: null }))
   const live = (ref: string, from: number, as: number | null, ws: string, title: string, min: number): RawWorker => ({
@@ -53,9 +54,13 @@ export function sampleBoard(now: number): Board {
       ],
       客服小幫手: [
         item(7, 10, 'needs_you', '首頁改版上線：新版橫幅、常見問題與聯絡表單的整合，以及舊網址的轉址設定與搜尋引擎收錄確認', 6, {
-          question: '新版首頁要今天直接上線，還是等下週的產品照片到齊之後再一起更新？'
+          question: '新版首頁要今天直接上線，還是等下週的產品照片到齊之後再一起更新？',
+          questionEvent: 'e7'
         }),
         item(8, 11, 'in_progress', '修正手機結帳頁面在日圓、台幣與美元之間切換時金額顯示不一致的問題', 2, { links: link('w5', 'w6') })
+      ],
+      Release: [
+        item(12, 20, 'needs_you', 'Release notes for 2.5', 14, { question: 'Who gets the notes? (+1 more)', questionEvent: 'e12' })
       ]
     },
     agents: [
@@ -80,4 +85,40 @@ export function sampleBoard(now: number): Board {
     outcomes: {},
     errors: []
   })
+}
+
+const open = { block: null, state: 'open' as const, said: [], canRetry: false }
+
+/** The questions behind the Needs you items above, by item id. */
+export const sampleAsks: Record<string, AskView> = {
+  [uidOf(7)]: {
+    ...open,
+    ask: {
+      event: 'e7',
+      context: '新版首頁已經放在預覽連結上，橫幅、常見問題與聯絡表單都已整合完成，舊網址也會自動轉址。\n目前只差三張產品照片，攝影師預計下週三交件；在那之前會先使用去年的照片。\n舊的首頁會再保留一個星期，需要時可以隨時換回來。',
+      questions: [
+        {
+          prompt: '新版首頁要今天直接上線，還是等下週的產品照片到齊之後再一起更新？',
+          options: [
+            { label: '今天直接上線，照片到齊之後再替換', detail: '訪客今天就能使用新的聯絡表單，照片會在下週三晚上更新' },
+            { label: '等下週照片到齊再一起上線', detail: '' },
+            { label: '先只開放給內部同事與長期合作的客戶試用三天，沒有問題再正式對外上線', detail: '需要另外準備一個試用連結' }
+          ],
+          recommended: 0,
+          multi: false
+        }
+      ]
+    }
+  },
+  [uidOf(12)]: {
+    ...open,
+    ask: {
+      event: 'e12',
+      context: 'The notes are written.',
+      questions: [
+        { prompt: 'Who gets the notes?', options: [{ label: 'Customers', detail: '' }, { label: 'The support team', detail: 'With the known issues' }], recommended: null, multi: true },
+        { prompt: 'When do they go out?', options: [{ label: 'Today', detail: '' }, { label: 'Monday morning', detail: '' }], recommended: 1, multi: false }
+      ]
+    }
+  }
 }

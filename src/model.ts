@@ -77,6 +77,8 @@ export type RawItem = {
   status: string
   /** The open question, for Needs you. */
   question: string | null
+  /** The event that asked it. */
+  questionEvent: string | null
   /** What it waits for, for Waiting. */
   waitFor: string | null
   chatId: string | null
@@ -319,6 +321,7 @@ function itemCard(item: RawItem, key: string, placed: Placed, chatReplying: bool
     word: ITEM_WORD[item.status] ?? clean(item.status.replace(/_/g, ' ')) ?? 'Open',
     at: item.lastActivityAt,
     note: clean(note, 400),
+    ask: item.status === 'needs_you' && item.uid && item.questionEvent ? { uid: item.uid, event: item.questionEvent } : null,
     workers: placed.workers.sort(newest),
     finished: placed.finished,
     open

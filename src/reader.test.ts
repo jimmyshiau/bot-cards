@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { mascotFileFor } from './avatars'
-import { cliEnv, isAllowed } from './cli'
+import { cliEnv, isAllowed, readOutput, type OrcaError } from './cli'
 import { LOOKUPS_PER_ROUND, OLD_READS_PER_ROUND, createReader, parseTime, pickItem } from './reader'
 
 const T0 = 1_800_000_000_000
@@ -135,11 +135,48 @@ test('an item keeps its question, what it waits for, and only its worker links',
   assert.equal(pickItem({ title: 'no number' }), null)
 })
 
-test('only the listed commands may run', () => {
-  assert.ok(isAllowed(['bot', 'item', 'list', '--bot', 'x']))
-  for (const args of [['bot', 'item', 'set'], ['terminal', 'close'], ['agent', 'send'], ['bot', 'chats', 'close'], ['bot', 'chats']]) {
-    assert.ok(!isAllowed(args), args.join(' '))
+test('only the listed commands may run, word for word', () => {
+  const uid = id(1)
+  const send = ['agent', 'send', '--id', `orca_session_id:${uid}`]
+  for (const args of [
+    ['bot', 'item', 'list', '--bot', '客服 1', '--limit', '100'],
+    ['bot', 'item', 'show', uid],
+    ['bot', 'item', 'show', uid, '--after', 'e41'],
+    [...send, '--text=Yes & "no" %PATH%\n(Answer)'],
+    [...send, '--text=Yes', '--retry-request', uid]
+  ]) assert.ok(isAllowed(args), args.join(' '))
+  for (const args of [
+    ['bot', 'item', 'set', uid],
+    ['bot', 'item', 'list', '--bot', '--all', '--limit', '100'],
+    ['bot', 'item', 'show', '--all'],
+    ['terminal', 'close'],
+    ['bot', 'chats'],
+    ['bot', 'chats', '--bot', 'x', '--all', '--on', 'y'],
+    [...send, 'Yes'],
+    [...send, '--text=/clear'],
+    [...send, '--text=Yes', '--now'],
+    ['agent', 'send', '--id', 'x', '--text=Yes']
+  ]) assert.ok(!isAllowed(args), args.join(' '))
+})
+
+test('a failed command says whether a send can have happened, and never repeats the text', () => {
+  const failure = (error: any, out: unknown) => {
+    try {
+      readOutput('agent send', error, typeof out === 'string' ? out : JSON.stringify(out))
+    } catch (e) {
+      return e as OrcaError
+    }
+    throw new Error('it did not fail')
   }
+  const of = (e: OrcaError) => [e.unsent, e.requestId]
+  assert.deepEqual(of(failure({ code: 'ENOENT' }, '')), [true, null])
+  const killed = failure({ killed: true, message: 'Command failed: orca agent send --text=secret' }, '')
+  assert.deepEqual(of(killed), [false, null])
+  assert.ok(!killed.message.includes('secret'))
+  assert.deepEqual(of(failure({ code: 1 }, { ok: false, error: { code: 'agent_unavailable', message: 'gone' } })), [true, null])
+  assert.deepEqual(of(failure({ code: 1 }, { ok: false, error: { code: 'runtime_timeout', data: { orchestrationRequestId: id(5) } } })), [false, id(5)])
+  assert.deepEqual(of(failure({ code: 1 }, { ok: false, error: { code: 'x', data: { orchestrationRequestId: id(5), requestSent: false } } })), [true, null])
+  assert.deepEqual(readOutput('x', null, '{"ok":true,"result":{"a":1}}'), { a: 1 })
 })
 
 test('the CLI runs without a chat identity, and Windows keeps its Path untouched', () => {

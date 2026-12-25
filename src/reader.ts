@@ -52,6 +52,7 @@ export function pickItem(row: any): RawItem | null {
     title: String(row.title ?? ''),
     status: String(row.status ?? ''),
     question: asked.length ? asked[0] + more : (text(q.gist) ?? text(q.text)),
+    questionEvent: text(q.eventId),
     waitFor: text(row.wait?.text),
     chatId: text(row.chat?.id),
     lastActivityAt: parseTime(row.lastActivityAt),
@@ -334,6 +335,11 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
     read,
     outcomes,
     hasBot: (name: string) => !!bots?.value.some((b) => b.name === name),
+    botOfItem(uid: string): string | null {
+      for (const [bot, entry] of items) if (entry.value.some((i) => i.uid === uid)) return bot
+      return null
+    },
+    chatOpen: (bot: string, chatId: string) => !!chats.get(bot)?.value.some((c) => c.id === chatId && !c.closed),
     /** Read this bot's chats and items again in the next round. */
     forget(bot: string): void {
       paneStates.set(bot, 'changed')

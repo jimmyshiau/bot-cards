@@ -51,6 +51,7 @@ const item = (n: number, status: string, extra: Partial<RawItem> = {}): RawItem 
   title: `Item ${n}`,
   status,
   question: null,
+  questionEvent: null,
   waitFor: null,
   chatId: id(1),
   lastActivityAt: ago(10 + n),
@@ -217,6 +218,11 @@ test('an item that needs you wins over a running worker', () => {
   assert.equal(chatOf(b, 1)!.status, 'needs-you')
   assert.equal(chatOf(b, 1)!.items[0].note, 'Ship it?')
   assert.equal(b.bots.find((x) => x.name === 'Ada')!.status, 'needs-you')
+})
+
+test('only an open question can be answered on its card', () => {
+  const b = build({ itemsByBot: { Ada: [item(1, 'needs_you', { questionEvent: 'e9' }), item(2, 'needs_you'), item(3, 'waiting', { questionEvent: 'e8' })] } })
+  assert.deepEqual(chatOf(b, 1)!.items.map((i) => i.ask), [{ uid: 'uid-1', event: 'e9' }, null, null])
 })
 
 test('an item with no listed chat goes to Home, or still shows when there is none', () => {

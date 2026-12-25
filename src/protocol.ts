@@ -45,6 +45,8 @@ export type ItemCard = {
   at: number | null
   /** The question for you, or what a waiting item waits for. */
   note: string | null
+  /** The question that can be answered on the card, for Needs you. */
+  ask: { uid: string; event: string } | null
   workers: WorkerCard[]
   /** Linked workers that ended more than 30 minutes ago. */
   finished: number
@@ -84,6 +86,44 @@ export type Board = {
   /** Sources that failed this round; the rest of the board is still current. */
   errors: string[]
 }
+
+export type AskQuestion = {
+  prompt: string
+  options: Array<{ label: string; detail: string }>
+  recommended: number | null
+  /** Several options can be picked. */
+  multi: boolean
+}
+
+/** A question for the owner, word for word. */
+export type Ask = { event: string; context: string; questions: AskQuestion[] }
+
+/** Why a question can only be answered in its chat. */
+export type AskBlock = 'closed' | 'moved' | 'unreadable'
+
+export type AskView = {
+  /** Null: nothing waits for the owner any more. */
+  ask: Ask | null
+  block: AskBlock | null
+  state: 'open' | 'sent' | 'unsure'
+  /** What was sent, one per question. */
+  said: string[]
+  canRetry: boolean
+}
+
+/** One question's answer: option numbers from 0, and typed words. */
+export type Pick = { options: number[]; other: string }
+
+export type AnswerRequest = { uid: string; event: string; picks: Pick[]; retry: boolean }
+
+export type AnswerResult =
+  | { result: 'sent'; said: string[] }
+  /** Orca did not confirm it. */
+  | { result: 'unsure'; said: string[]; canRetry: boolean }
+  /** Nothing was sent: the question is not the one on the card, or its chat cannot take an answer. */
+  | { result: 'changed'; view: AskView }
+  /** Nothing was sent. */
+  | { result: 'failed'; error: string }
 
 /** A bot's picture: its uploaded image, or its mascot drawn on its color. */
 export type BotAvatar = { src: string | null; color: string | null }

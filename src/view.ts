@@ -1,5 +1,5 @@
 // What the panel shows from a board and the person's choices. Pure, so filters and counts are testable.
-import { STATUSES, type Board, type BotCard, type ChatCard, type Status } from './protocol'
+import { STATUSES, type AskQuestion, type Board, type BotCard, type ChatCard, type Pick, type Status } from './protocol'
 
 export type Prefs = {
   /** Empty: every status. */
@@ -63,6 +63,13 @@ export function summary(chats: ChatCard[]): string {
     if (n) parts.push(`${n} ${STATUS_LABEL[s].toLowerCase()}`)
   }
   return parts.join(' · ')
+}
+
+/** Each question's answer in words: the picked options in their order, then what was typed. */
+export function saidBy(questions: AskQuestion[], picks: Pick[]): string[] {
+  return questions.map((q, i) =>
+    [...[...picks[i].options].sort((a, b) => a - b).map((at) => q.options[at].label), picks[i].other.trim()].filter(Boolean).join(', ')
+  )
 }
 
 /** One or two letters for a bot with no picture. */

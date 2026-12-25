@@ -6,8 +6,8 @@ of each chat, and the workers on each item.
 ![Bot Cards at 380 px, made-up data](docs/panel-380-dark.png)
 
 Based on Mission Control 0.2.0 by Junior Sartori (MIT): its look, its
-status rules and its way of reading Orca. How items and their worker links are read follows Fleet Flow
-by ClayGao (MIT). See [LICENSE](LICENSE).
+status rules and its way of reading Orca. How items and their worker links are read, and how questions are
+answered on the card, follow [Fleet Flow](https://github.com/ClayGao/orca-fleet-flow) by ClayGao (MIT). See [LICENSE](LICENSE).
 
 ## What it shows
 
@@ -24,12 +24,32 @@ by ClayGao (MIT). See [LICENSE](LICENSE).
 
 Agents no bot started are not shown, nor is a worker whose bot cannot be found.
 
-Click a chat to open it, an item to open its chat, a worker to open its workspace.
+Click a chat to open it, an item's title or its speech bubble to open its chat, a worker to open its
+workspace. A chat line has the same bubble while you point at it or focus it.
+
+## Answering a question
+
+**When you press an answer, the plugin sends a message to a chat.** It goes to the chat that asked, in your
+name, as the words you chose or typed plus one line that names the item and the question.
+
+![An answer counting down, made-up data](docs/answer-380-dark.png)
+
+- One question with one answer: pressing an option, or Enter in "Other…", is the answer. Several questions,
+  or several picks: choose first, then press Send.
+- Every answer waits 3 seconds, with Undo. Hiding or closing the panel in that time sends nothing.
+- Right before sending, the item is read again. If the question changed, was answered, or its chat closed,
+  nothing is sent and the card shows the new state.
+- An answer is sent once. If Orca does not confirm it, the card says it may have been sent and offers
+  "Open chat", and "Try again" when Orca can repeat that same send without sending it twice.
+- Only "Open chat" is offered when the chat is closed, the question was asked in another chat, or it cannot
+  be read exactly. Permission prompts, and chats that wait without an item, are answered in the chat.
+
+Nothing is ever sent on load, on refresh or by itself.
 
 ## Access
 
 Capabilities: `agent:read`, `workspace:read`, `workspace:write` (only to open a workspace you click).
-The worker is a Node process with your user account's access. It sends nothing over the network, and runs
+The worker is a Node process with your user account's access. It makes no network requests of its own, and runs
 only these `orca` commands (all with `--json`):
 
 | Command | When |
@@ -43,7 +63,9 @@ only these `orca` commands (all with `--json`):
 | `bot list` | once a minute |
 | `bot chats --bot <name> --all` | per bot, every 30 s or when one of its chats changes state |
 | `bot item list --bot <name> --limit 100 [--cursor <c>]` | per bot, every 20 s or when one of its chats changes state |
-| `bot chats open --chat <id> --bot <name> --focus` | only when you click a chat or item |
+| `bot item show <uid> [--after <event>]` | for a question on screen, when it appears or its item changes, and right before an answer is sent |
+| `bot chats open --chat <id> --bot <name> --focus` | only when you click a chat, an item's title, a speech bubble or "Open chat" |
+| `agent send --id <chat> --text=<answer> [--retry-request <id>]` | **sends a message**: only when you answer a question; the retry only when you press "Try again" |
 
 At most 6 old bot copies are refreshed in one round. For bot pictures it reads `~/.orca/bots/*/bot.json`,
 `avatar.png` and Orca's own mascot images; on a Mac, `/usr/bin/sips` shrinks uploaded pictures.

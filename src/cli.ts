@@ -31,20 +31,70 @@ export function cliEnv(from: NodeJS.ProcessEnv, windows: boolean): NodeJS.Proces
 
 let setup: { cli: string; env: NodeJS.ProcessEnv } | null = null
 
-/** Only these commands run. All read, except `bot chats open`, which shows a chat you clicked. */
-export const COMMANDS = [
+const BOT = /^[^-\s\u0000-\u001f][^\u0000-\u001f]{0,127}$/
+const ID = /^[0-9a-f][0-9a-f-]{7,63}$/i
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const CURSOR = /^[^-\s]\S{0,399}$/
+
+/**
+ * Only these commands run, word for word. All read, except the last three: `bot chats open` shows a chat
+ * you clicked, and `agent send` sends the answer you pressed or typed.
+ */
+const COMMANDS: ReadonlyArray<ReadonlyArray<string | RegExp>> = [
   ['bot', 'list'],
-  ['bot', 'chats', '--bot'],
-  ['bot', 'chats', 'open'],
-  ['bot', 'item', 'list'],
+  ['bot', 'chats', '--bot', BOT, '--all'],
+  ['bot', 'item', 'list', '--bot', BOT, '--limit', '100'],
+  ['bot', 'item', 'list', '--bot', BOT, '--limit', '100', '--cursor', CURSOR],
+  ['bot', 'item', 'show', UUID],
+  ['bot', 'item', 'show', UUID, '--after', /^e\d{1,15}$/],
   ['agent', 'list'],
-  ['orchestration', 'worker-list'],
-  ['orchestration', 'dispatch-show'],
-  ['orchestration', 'task-list']
-] as const
+  ['orchestration', 'worker-list', '--limit', '100'],
+  ['orchestration', 'worker-list', '--terminal-state', /^(active|retained|reclaimable)$/, '--limit', '100'],
+  ['orchestration', 'dispatch-show', '--task', /^task_[\w-]{1,64}$/],
+  ['orchestration', 'task-list', '--run', /^run_[\w-]{1,64}$/],
+  ['bot', 'chats', 'open', '--chat', ID, '--bot', BOT, '--focus'],
+  // One argument, so the text can never become another option, and never a slash command.
+  ['agent', 'send', '--id', /^orca_session_id:[0-9a-f-]{36}$/, /^--text=[^/\s]/],
+  ['agent', 'send', '--id', /^orca_session_id:[0-9a-f-]{36}$/, /^--text=[^/\s]/, '--retry-request', UUID]
+]
 
 export function isAllowed(args: readonly string[]): boolean {
-  return COMMANDS.some((command) => command.every((word, i) => args[i] === word))
+  return COMMANDS.some(
+    (shape) =>
+      shape.length === args.length && shape.every((part, i) => (typeof part === 'string' ? part === args[i] : part.test(args[i])))
+  )
+}
+
+/** Why a command failed, and for a send whether it can have happened. */
+export class OrcaError extends Error {
+  constructor(
+    message: string,
+    /** Certain that nothing was sent. */
+    readonly unsent: boolean,
+    /** Replays this exact send without sending twice. */
+    readonly requestId: string | null = null
+  ) {
+    super(message)
+  }
+}
+
+type ExecError = (Error & { code?: unknown }) | null
+
+/** The `result` in what the CLI printed, or an OrcaError. */
+export function readOutput(name: string, error: ExecError, stdout: string): any {
+  let parsed: any
+  try {
+    parsed = JSON.parse(stdout)
+  } catch {
+    const neverRan = /^(ENOENT|EACCES|E2BIG|EMFILE|EAGAIN|EINVAL)$/.test(String(error?.code))
+    // Not the error's own message: it repeats the whole command line, answer included.
+    throw new OrcaError(`orca ${name}: ${neverRan ? `could not start (${error!.code})` : 'no readable answer'}`, neverRan)
+  }
+  if (parsed?.ok !== false) return parsed?.result ?? parsed
+  const { code, message, data } = parsed.error ?? {}
+  const requestId = typeof data?.orchestrationRequestId === 'string' ? data.orchestrationRequestId : null
+  const unsent = data?.requestSent === false || (!requestId && !/timeout|lost|disconnect/i.test(String(code)))
+  throw new OrcaError(`orca ${name}: ${message ?? 'failed'}`, unsent, unsent ? null : requestId)
 }
 
 let running = 0
@@ -69,7 +119,7 @@ export type RunOrca = <T = any>(args: string[]) => Promise<T>
 /** Runs `orca <args> --json` and resolves with its `result`. */
 export const orcaJson: RunOrca = <T = any>(args: string[]): Promise<T> => {
   const name = args.slice(0, args[1] === 'item' ? 3 : 2).join(' ')
-  if (!isAllowed(args)) return Promise.reject(new Error(`refused: orca ${name}`))
+  if (!isAllowed(args)) return Promise.reject(new OrcaError(`refused: orca ${name}`, true))
   setup ??= { cli: findCli(), env: cliEnv(process.env, WINDOWS) }
   const { cli, env } = setup
   return slot(
@@ -78,20 +128,14 @@ export const orcaJson: RunOrca = <T = any>(args: string[]): Promise<T> => {
         execFile(
           cli,
           [...args, '--json'],
-          { env, timeout: 15_000, maxBuffer: 32 * 1024 * 1024, cwd: homedir(), windowsHide: true },
+          // A send waits until the chat has taken the message.
+          { env, timeout: name === 'agent send' ? 75_000 : 15_000, maxBuffer: 32 * 1024 * 1024, cwd: homedir(), windowsHide: true },
           (error, stdout) => {
-            let parsed: any
             try {
-              parsed = JSON.parse(String(stdout))
-            } catch {
-              reject(new Error(`orca ${name}: ${error?.message?.split('\n')[0] ?? 'unreadable output'}`))
-              return
+              resolve(readOutput(name, error, String(stdout)) as T)
+            } catch (e) {
+              reject(e)
             }
-            if (parsed?.ok === false) {
-              reject(new Error(`orca ${name}: ${parsed.error?.message ?? 'failed'}`))
-              return
-            }
-            resolve((parsed?.result ?? parsed) as T)
           }
         )
       })

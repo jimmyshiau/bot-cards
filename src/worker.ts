@@ -1,10 +1,12 @@
-// Bot Cards' worker: builds the board and answers the panel. It never types into a terminal or changes
-// an agent; the only actions are showing a chat or a workspace you clicked.
+// Bot Cards' worker: builds the board and answers the panel. It acts only on a press: it shows a chat or
+// a workspace you clicked, and sends the answer you gave to a question to the chat that asked it.
 import type { OrcaWorkerApi } from 'orca/worker'
+import { createAnswers } from './answers'
 import { botAvatar } from './avatars'
 import { orcaJson } from './cli'
 import { sessionIdOfPane, type RawWorkspace } from './model'
-import type { Board, OpenRequest, OpenResult } from './protocol'
+import { openTarget } from './open'
+import type { AnswerRequest, Board, OpenRequest, OpenResult } from './protocol'
 import { createReader } from './reader'
 
 const BOARD_TTL = 1_000
@@ -15,6 +17,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     run: orcaJson,
     workspaces: async () => (await orca.host.call('workspace.list', {})).workspaces as RawWorkspace[]
   })
+  const answers = createAnswers({ run: orcaJson, botOf: reader.botOfItem, chatOpen: reader.chatOpen })
   let board: { at: number; value: Board } | undefined
   let inflight: Promise<Board> | null = null
   let panelSeenAt = 0
@@ -63,25 +66,20 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('avatar.get', (input) => botAvatar(String((input as any)?.name ?? '')) as any)
 
+  orca.panels.handle('ask.get', (input) => answers.get(input as any) as any)
+  orca.panels.handle('ask.answer', (input) => answers.answer(input as any as AnswerRequest) as any)
+
   orca.panels.handle('open', async (input): Promise<OpenResult> => {
     const req = (input ?? {}) as OpenRequest
-    try {
-      if (req.kind === 'bot-chat') {
-        if (!/^[0-9a-f-]{8,}$/i.test(req.chatId) || req.chatId.startsWith('-') || !reader.hasBot(req.bot)) {
-          return { ok: false, error: 'unknown chat' }
-        }
-        await orcaJson(['bot', 'chats', 'open', '--chat', req.chatId, '--bot', req.bot, '--focus'])
-        reader.forget(req.bot)
-        board = undefined
-        return { ok: true }
-      }
-      if (req.kind === 'workspace') {
-        await orca.host.call('workspace.open', { workspaceId: String(req.workspaceId) })
-        return { ok: true }
-      }
-      return { ok: false, error: 'nothing to open' }
-    } catch (e) {
-      return { ok: false, error: (e as Error).message }
+    const out = await openTarget(req, {
+      run: orcaJson,
+      hasBot: reader.hasBot,
+      openWorkspace: (workspaceId) => orca.host.call('workspace.open', { workspaceId })
+    })
+    if (out.ok && req.kind === 'bot-chat') {
+      reader.forget(req.bot)
+      board = undefined
     }
+    return out
   })
 }
