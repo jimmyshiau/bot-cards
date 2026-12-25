@@ -38,6 +38,8 @@ function button(id: string, cls: string, text: string, press: () => void): HTMLB
   return b
 }
 
+const note = (text: string, cls = '') => el('div', `ask-note ${cls}`, text)
+
 export type AskCard = { el: HTMLElement; reply: Reply; draw: () => void; fit: () => void }
 
 export function createAskCard(reply: Reply, question: () => string, openChat: () => void): AskCard {
@@ -77,7 +79,7 @@ export function createAskCard(reply: Reply, question: () => string, openChat: ()
       if (e.isComposing || e.keyCode === 229) return
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault()
-        if (!e.repeat) reply.submit()
+        if (!e.repeat) reply.enter()
       } else if (e.key === 'Escape') {
         e.preventDefault()
         reply.closeOther(q)
@@ -95,7 +97,9 @@ export function createAskCard(reply: Reply, question: () => string, openChat: ()
     group.setAttribute('role', 'group')
     group.setAttribute('aria-label', prompt)
     group.append(el('div', 'ask-q', prompt))
-    if (at.block || at.phase === 'sent' || at.phase === 'unsure') return group
+    const given = at.given[q]
+    if (given && at.ask!.questions.length > 1) group.append(given.state === 'sent' ? note(`You answered: ${given.said}`, 'good') : note(`Not confirmed: ${given.said}`, 'bad'))
+    if (at.block || given) return group
     if (multi) group.append(el('div', 'ask-hint', 'Pick one or more'))
     options.forEach((option, i) => {
       const b = button(`o${q}.${i}`, 'ask-option', '', () => reply.pick(q, i))
@@ -119,7 +123,8 @@ export function createAskCard(reply: Reply, question: () => string, openChat: ()
     return group
   }
 
-  const quoted = () => at.said.map((said) => `“${said}”`).join(' · ')
+  const quote = (said: string[]) => said.map((s) => `“${s}”`).join(' · ')
+  const quoted = () => quote(at.said)
 
   function countdown(): HTMLElement {
     const row = el('div', 'ask-sending')
@@ -135,7 +140,6 @@ export function createAskCard(reply: Reply, question: () => string, openChat: ()
   }
 
   function status(): HTMLElement[] {
-    const note = (text: string, cls = '') => el('div', `ask-note ${cls}`, text)
     const acts = (...buttons: HTMLElement[]) => {
       const row = el('div', 'ask-acts')
       row.append(...buttons)
@@ -146,14 +150,19 @@ export function createAskCard(reply: Reply, question: () => string, openChat: ()
     const notes = at.note ? [note(at.note, 'bad')] : []
     if (at.phase === 'pending') return [countdown()]
     if (at.phase === 'sending') return [note(`Sending ${quoted()}…`)]
-    if (at.phase === 'sent') return [note(`You answered: ${at.said.join(' · ')}`, 'good')]
-    if (at.phase === 'unsure') {
-      return [...notes, note(`Orca did not confirm it. It may have been sent: ${quoted()}`, 'bad'), acts(...(at.canRetry ? [again()] : []), open())]
-    }
+    const questions = at.ask?.questions.length ?? 0
+    const given = at.given.flatMap((g) => (g ? [g] : []))
+    if (at.phase === 'sent') return [note(questions > 1 ? `All ${questions} answers were sent.` : `You answered: ${given[0].said}`, 'good')]
+    const doubt = given.filter((g) => g.state === 'unsure').map((g) => g.said)
+    const unsure = doubt.length ? [note(`Orca did not confirm it. It may have been sent: ${quote(doubt)}`, 'bad'), acts(...(at.canRetry ? [again()] : []), open())] : []
+    if (at.phase === 'unsure') return [...notes, ...unsure]
     if (at.phase === 'gone') return [note('This no longer waits for your answer.')]
     if (at.phase === 'unread') return [note('This question could not be read.', 'bad'), acts(again(), open())]
     if (at.block) return [...notes, note(BLOCKED[at.block]), acts(open())]
-    if (at.phase === 'open' && !reply.single()) return [...notes, acts(button('send', 'ask-act', 'Send', reply.submit))]
+    if (at.phase === 'open' && !reply.single()) {
+      const out = given.length && !doubt.length ? [note('Sent. What is left open can still be answered.', 'good')] : []
+      return [...notes, ...unsure, ...out, acts(button('send', 'ask-act', 'Send', reply.submit), ...(questions > 1 ? [el('span', 'ask-count')] : []))]
+    }
     return notes
   }
 
@@ -168,6 +177,8 @@ export function createAskCard(reply: Reply, question: () => string, openChat: ()
     }
     const send = root.querySelector<HTMLButtonElement>('[data-f="send"]')
     if (send) send.disabled = !reply.ready()
+    const count = root.querySelector('.ask-count')
+    if (count) count.textContent = `${reply.answered()} of ${at.ask!.questions.length} answered`
   }
 
   /** "Show all" only when there is more than the two lines. */

@@ -31,6 +31,7 @@ import {
   STATUS_LABEL,
   countStatuses,
   initials,
+  keepOpen,
   mergePrefs,
   summary,
   timeAgo,
@@ -226,7 +227,9 @@ const drawn = new Map<HTMLElement, string>()
 /** `own`: the person asked for it. Otherwise the list waits while they are busy with a question. */
 function render(own = false): void {
   tickPulse()
-  const counts = board ? countStatuses(board) : null
+  // Never folds a question under someone who is answering it.
+  const shown = board && keepOpen(board, isHeld)
+  const counts = shown ? countStatuses(shown) : null
   draw(
     $('chips'),
     STATUSES.map((s) => {
@@ -234,21 +237,21 @@ function render(own = false): void {
       return `<button class="chip${on ? ' on' : ''}${counts?.[s] ? '' : ' zero'}" data-key="${s}" data-s="${s}" aria-pressed="${on}">${dot(s)}${STATUS_LABEL[s]}<span class="n">${counts ? counts[s] : '–'}</span></button>`
     }).join('')
   )
-  if (!board) {
+  if (!shown) {
     draw(list, '<p class="empty">Reading Orca…</p>')
     return
   }
-  if (!own && (busyWithQuestion() || selectingInTalk)) return updateTalks(board)
+  if (!own && (busyWithQuestion() || selectingInTalk)) return updateTalks(shown)
   targets = new Map()
-  const bots = visibleBots(board, prefs)
-  const chatCount = board.bots.reduce((n, b) => n + b.chats.length, 0)
+  const bots = visibleBots(shown, prefs)
+  const chatCount = shown.bots.reduce((n, b) => n + b.chats.length, 0)
   draw(
     list,
-    section('Bots', `${board.bots.length} bots · ${chatCount} open`) +
+    section('Bots', `${shown.bots.length} bots · ${chatCount} open`) +
       (bots.map(({ bot, chats }) => botCard(bot, chats)).join('') || '<p class="empty">No bots match.</p>')
   )
-  updateAsks(board)
-  updateTalks(board)
+  updateAsks(shown)
+  updateTalks(shown)
 }
 
 function showErrors(errors: string[]): void {
@@ -352,7 +355,7 @@ function itemCard(item: ItemCard, chat: ChatCard): string {
     `<span>${esc(item.title)}</span>`
   )
   const note = item.ask
-    ? `<div data-ask="${esc(askKey(item.ask))}"></div>`
+    ? `${item.since ? foldLine(item, item.since) : ''}${item.since && !isUnfolded(item) ? '' : `<div data-ask="${esc(askKey(item.ask))}"></div>`}`
     : item.note
       ? `<p class="note${item.status === 'waiting' ? ' wait' : ''}" title="${esc(item.note)}">${esc(item.note)}</p>`
       : ''
@@ -361,6 +364,16 @@ function itemCard(item: ItemCard, chat: ChatCard): string {
     `<div class="item" data-s="${item.status}"><div class="item-head">` +
     `<div class="line1">${dot(item.status)}${state(item.status, item.word)}${when(item.at)}${chatButton(`item-open:${item.id}`, item.open)}</div>` +
     `${title}${note}</div>${inside ? `<div class="nest">${inside}</div>` : ''}</div>`
+  )
+}
+
+/** The one line of a question that is older than the chat's last message; a press shows it with its buttons. */
+function foldLine(item: ItemCard, since: { replying: boolean }): string {
+  const open = isUnfolded(item)
+  const why = since.replying ? 'New message in the chat' : 'Asked before the last message'
+  return (
+    `<button class="asked" data-key="asked:${esc(item.id)}" data-act="unfold" data-ask-of="${esc(askKey(item.ask!))}" aria-expanded="${open}" title="${esc(`${why}\n${item.note ?? ''}`)}">` +
+    `<span class="asked-why">${why}</span><span class="asked-line"><span class="asked-q">${open ? 'Hide the question' : esc(item.note)}</span><span class="chev${open ? ' open' : ''}" aria-hidden="true">▶</span></span></button>`
   )
 }
 
@@ -395,13 +408,21 @@ const MAX_REMEMBERED = 200
 /** Someone who stopped moving and typing this long ago is not busy with a question any more. */
 const BUSY_MS = 60_000
 
-type AskEntry = { card: AskCard; item: ItemCard; readFor: string }
+/** `unfolded`: the time of the message this question was opened again after. */
+type AskEntry = { card: AskCard; item: ItemCard; readFor: string; unfolded: number }
 const asks = new Map<string, AskEntry>()
 let touchedAt = 0
 
 const askKey = (ask: { uid: string; event: string }) => `${ask.uid}|${ask.event}`
 
-type Remembered = Record<string, { state: 'sent' | 'unsure'; said: string[] }>
+const entryOf = (item: ItemCard) => (item.ask ? asks.get(askKey(item.ask)) : undefined)
+const isUnfolded = (item: ItemCard) => !!item.since && entryOf(item)?.unfolded === item.since.at
+const isHeld = (item: ItemCard) => {
+  const card = entryOf(item)?.card
+  return !!card && (card.reply.held() || !!(card.el.contains(document.activeElement) && document.activeElement!.closest('.ask-type')))
+}
+
+type Remembered = Record<string, unknown>
 /** Which questions an answer went out for. Shared by every open panel, and kept when Orca restarts. */
 const memory: Memory = {
   get(key) {
@@ -456,13 +477,13 @@ function createAsk(ask: { uid: string; event: string }, item: ItemCard): AskEntr
     changed(own) {
       if (!own) return render()
       entry.card.draw()
-      if (reply.at.phase === 'sent') void refresh()
-    }
+    },
+    sent: () => void refresh()
   })
   const card = createAskCard(reply, () => entry.item.note ?? '', () => {
     if (entry.item.open) void open(entry.item.open)
   })
-  const entry: AskEntry = { card, item, readFor: '' }
+  const entry: AskEntry = { card, item, readFor: '', unfolded: 0 }
   return entry
 }
 
@@ -603,7 +624,12 @@ list.addEventListener('click', (event) => {
   const key = el?.dataset.key
   if (!el || !key) return
   if (el.dataset.act === 'fold') savePrefs(toggleFold(prefs, key))
-  else if (el.dataset.act === 'talk') toggleTalk(el.dataset.talkOf!, el.getAttribute('aria-label')!)
+  else if (el.dataset.act === 'unfold') {
+    const entry = asks.get(el.dataset.askOf!)
+    if (!entry?.item.since) return
+    entry.unfolded = isUnfolded(entry.item) ? 0 : entry.item.since.at
+    render(true)
+  } else if (el.dataset.act === 'talk') toggleTalk(el.dataset.talkOf!, el.getAttribute('aria-label')!)
   else if (targets.has(key)) void open(targets.get(key)!)
 })
 

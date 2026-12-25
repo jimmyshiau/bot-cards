@@ -13,6 +13,9 @@ const say = (other: string): Pick => ({ options: [], other })
 
 const SHIP = { prompt: 'Ship today,\nor wait?', options: [{ label: 'Ship today', detail: 'Old photos stay' }, { label: 'Wait' }, { label: 'Never' }], recommended: 0 }
 const WHEN = { prompt: 'When?', options: [{ label: 'Today' }, { label: 'Monday' }] }
+const WHO = { prompt: 'Who tells\nthe team?', options: [{ label: 'You' }, { label: 'Sam' }], recommended: 1 }
+const THREE = [SHIP, WHEN, WHO]
+const sent = (said: string) => ({ state: 'sent', said })
 
 function fake(questions: any[] = [SHIP]) {
   const o = {
@@ -45,7 +48,7 @@ function fake(questions: any[] = [SHIP]) {
 const workerFor = (o: ReturnType<typeof fake>) =>
   createAnswers({ run: o.run as any, botOf: (uid) => (uid === UID ? 'Ada' : null), chatOpen: (_, id) => id === CHAT && !o.closed })
 const textOf = (args: string[]) => args[4].slice('--text='.length)
-const request = (...picks: Pick[]) => ({ uid: UID, event: 'e31', picks, retry: false })
+const request = (...picks: Pick[]) => ({ uid: UID, event: 'e31', picks, before: [] as number[], retry: false })
 
 /** A panel's card on that worker, with a clock the test moves. */
 function panel(answers: ReturnType<typeof createAnswers>, memory: Memory = store()) {
@@ -103,7 +106,7 @@ test('single choice: a press counts down, then sends the words and one line nami
   assert.equal(o.sends.length, 0)
   await wait()
   assert.deepEqual(o.sends, [['agent', 'send', '--id', `orca_session_id:${CHAT}`, '--text=Wait\n(Answer to item #31, question: Ship today, or wait?)']])
-  assert.deepEqual([at.phase, at.said], ['sent', ['Wait']])
+  assert.deepEqual([at.phase, at.given], ['sent', [sent('Wait')]])
   assert.equal(o.calls.slice(-2).join(), `bot item show,agent send --id`, 'the item is read right before the send')
 })
 
@@ -122,8 +125,8 @@ test('Undo sends nothing, and the question can still be answered', async () => {
 test('several questions wait for Send and go out in one message', async () => {
   const { o, reply, at, wait } = await ready(fake([SHIP, WHEN]))
   reply.pick(0, 0)
-  reply.submit()
-  assert.equal(at.phase, 'open', 'one question is still open')
+  reply.enter()
+  assert.equal(at.phase, 'open', 'Enter is only the end of the last answer')
   reply.pick(1, 0)
   reply.pick(1, 1)
   assert.equal(at.phase, 'open')
@@ -131,6 +134,168 @@ test('several questions wait for Send and go out in one message', async () => {
   await wait()
   assert.equal(o.sends.length, 1)
   assert.equal(textOf(o.sends[0]), 'Ship today\n(Answer to item #31, question 1 of 2: Ship today, or wait?)\n\nMonday\n(Answer to item #31, question 2 of 2: When?)')
+})
+
+test('one of three goes out alone, and the message names the two left open', async () => {
+  const { o, reply, at, wait } = await ready(fake(THREE))
+  assert.equal(reply.ready(), false)
+  reply.submit()
+  assert.equal(at.phase, 'open', 'nothing answered, nothing to send')
+  reply.pick(0, 0)
+  assert.deepEqual([reply.answered(), reply.ready()], [1, true])
+  reply.submit()
+  assert.deepEqual([at.phase, at.said, o.sends.length], ['pending', ['Ship today'], 0])
+  await wait()
+  assert.deepEqual(o.sends.map(textOf), [
+    'Ship today\n(Answer to item #31, question 1 of 3: Ship today, or wait?)\n\nThe owner has not answered question 2 of 3 (When?) and question 3 of 3 (Who tells the team?) of item #31 yet.'
+  ])
+  assert.ok(!textOf(o.sends[0]).includes('Sam'), 'a recommended option is no answer')
+  assert.deepEqual([at.phase, at.given, reply.answered()], ['open', [sent('Ship today'), null, null], 1])
+})
+
+test('the rest is sent afterwards, and no question twice', async () => {
+  const { o, reply, at, wait } = await ready(fake(THREE))
+  reply.pick(1, 1)
+  reply.submit()
+  await wait()
+  reply.submit()
+  reply.pick(1, 0)
+  reply.openOther(1)
+  reply.type(1, 'x')
+  assert.deepEqual([at.phase, reply.ready(), at.typing[1]], ['open', false, false], 'the one that is out is closed')
+  await reply.load()
+  assert.deepEqual(at.given, [null, sent('Monday'), null])
+  reply.pick(2, 1)
+  reply.submit()
+  await wait()
+  assert.equal(textOf(o.sends[1]), 'Sam\n(Answer to item #31, question 3 of 3: Who tells the team?)\n\nThe owner has not answered question 1 of 3 (Ship today, or wait?) of item #31 yet.')
+  reply.pick(0, 1)
+  reply.submit()
+  await wait()
+  assert.equal(textOf(o.sends[2]), 'Wait\n(Answer to item #31, question 1 of 3: Ship today, or wait?)')
+  assert.deepEqual([at.phase, at.given, o.sends.length], ['sent', [sent('Wait'), sent('Monday'), sent('Sam')], 3])
+})
+
+test('all three at once have no line about open ones', async () => {
+  const { o, reply, at, wait } = await ready(fake(THREE))
+  for (const q of [0, 1, 2]) reply.pick(q, 0)
+  reply.enter()
+  await wait()
+  assert.deepEqual([at.phase, o.sends.length, textOf(o.sends[0]).includes('has not answered')], ['sent', 1, false])
+})
+
+test('own words alone are an answer; spaces are not', async () => {
+  const { o, reply, at, wait } = await ready(fake(THREE))
+  reply.openOther(1)
+  reply.type(1, '  ')
+  reply.submit()
+  assert.equal(at.phase, 'open')
+  reply.type(1, 'Next year')
+  reply.submit()
+  await wait()
+  assert.ok(textOf(o.sends[0]).startsWith('Next year\n(Answer to item #31, question 2 of 3: When?)\n\nThe owner has not answered question 1 of 3'))
+})
+
+test('Undo of a part sends nothing and keeps what was picked', async () => {
+  const { o, reply, at, wait } = await ready(fake(THREE))
+  reply.pick(0, 1)
+  reply.submit()
+  reply.undo()
+  await wait()
+  assert.deepEqual([at.phase, at.picks[0], at.given, o.sends.length], ['open', pick(1), [null, null, null], 0])
+})
+
+test('a new question during the undo time stops a part too', async () => {
+  const { o, reply, at, wait } = await ready(fake(THREE))
+  reply.pick(0, 1)
+  reply.submit()
+  o.later = [{ ...o.asked, id: 'e40', data: { ask: { questions: [WHEN, WHO] } } }]
+  o.item.question.eventId = 'e40'
+  await wait()
+  assert.deepEqual([at.phase, at.ask!.event, at.given, at.picks, o.sends.length], ['open', 'e40', [null, null], [pick(), pick()], 0])
+})
+
+test('two panels answer different questions; one that is out is not sent again', async () => {
+  const o = fake(THREE)
+  const answers = workerFor(o)
+  const [a, b] = [panel(answers), panel(answers)]
+  await Promise.all([a.reply.load(), b.reply.load()])
+  a.reply.pick(0, 0)
+  a.reply.submit()
+  b.reply.pick(0, 1)
+  b.reply.pick(1, 1)
+  b.reply.submit()
+  await Promise.all([a.wait(), b.wait()])
+  await b.wait()
+  assert.equal(o.sends.length, 1)
+  assert.deepEqual([b.at.phase, b.at.given, b.at.picks[1]], ['open', [sent('Ship today'), null, null], pick(1)])
+  assert.ok(b.at.note.includes('Nothing was sent'))
+  b.reply.submit()
+  await b.wait()
+  assert.ok(textOf(o.sends[1]).startsWith('Monday\n'))
+  assert.ok(!textOf(o.sends[1]).includes('question 1 of 3'))
+})
+
+test('after the worker starts over, a part that is out is neither sent again nor called open', async () => {
+  const o = fake(THREE)
+  const memory = store()
+  const first = await ready(o, memory)
+  first.reply.pick(0, 0)
+  first.reply.submit()
+  await first.wait()
+  const { reply, at, wait } = panel(workerFor(o), memory)
+  assert.ok(reply.held(), 'known before it is read')
+  await reply.load()
+  assert.deepEqual([at.phase, at.given], ['open', [sent('Ship today'), null, null]])
+  reply.pick(1, 0)
+  reply.submit()
+  await wait()
+  assert.ok(textOf(o.sends[1]).endsWith('The owner has not answered question 3 of 3 (Who tells the team?) of item #31 yet.'))
+})
+
+test('what an earlier version stored counts for every question', async () => {
+  const memory = store()
+  memory.set(`${UID}|e31`, { state: 'sent', said: ['Ship today', 'Monday', 'Sam'] } as any)
+  const { o, reply, at, wait } = await ready(fake(THREE), memory)
+  assert.deepEqual([at.phase, at.given[2]], ['sent', sent('Sam')])
+  reply.pick(0, 0)
+  reply.submit()
+  await wait()
+  assert.equal(o.sends.length, 0)
+})
+
+test('a part that is in doubt can be tried again, and the rest answered', async () => {
+  const o = fake(THREE)
+  o.outcome = 'timeout'
+  const { reply, at, wait } = await ready(o)
+  reply.pick(0, 0)
+  reply.submit()
+  await wait()
+  assert.deepEqual([at.phase, at.given[0]?.state, at.canRetry], ['open', 'unsure', true])
+  o.outcome = 'ok'
+  reply.pick(1, 0)
+  reply.submit()
+  await wait()
+  assert.ok(!textOf(o.sends[1]).includes('question 1 of 3'))
+  assert.deepEqual([at.given.map((g) => g?.state), at.canRetry], [['unsure', 'sent', undefined], true])
+  reply.retry()
+  await wait()
+  assert.deepEqual(o.sends[2], [...o.sends[0], '--retry-request', REQUEST])
+  assert.deepEqual([at.given.map((g) => g?.state), at.canRetry], [['sent', 'sent', undefined], false])
+})
+
+test('the worker checks parts itself', async () => {
+  const o = fake(THREE)
+  const answers = workerFor(o)
+  for (const picks of [[pick(), pick(), pick()], [pick(0)], [pick(0), pick(), pick(), pick(0)], [pick(0), pick(7), pick()], [pick(0), null, pick()], [pick(0), pick(0, 1), pick()]]) {
+    assert.equal((await answers.answer(request(...(picks as Pick[])))).result, 'failed', JSON.stringify(picks))
+  }
+  assert.equal(o.sends.length, 0)
+  assert.equal((await answers.answer(request(pick(0), pick(), pick()))).result, 'sent')
+  assert.equal((await answers.answer(request(pick(1), pick(), pick()))).result, 'sent', 'as already sent')
+  assert.equal((await answers.answer(request(pick(1), pick(1), pick()))).result, 'failed')
+  assert.equal((await answers.answer({ ...request(pick(), pick(1), pick()), before: [1] })).result, 'failed')
+  assert.equal(o.sends.length, 1)
 })
 
 test('several picks go out in the order shown, with typed words last', async () => {
@@ -225,7 +390,7 @@ test('a second press, a second panel and a later press send once', async () => {
   await Promise.all([a.wait(), b.wait()])
   await a.wait()
   assert.equal(o.sends.length, 1)
-  assert.deepEqual([a.at.said, b.at.said, b.at.phase], [['Ship today'], ['Ship today'], 'sent'])
+  assert.deepEqual([a.at.given, b.at.given, b.at.phase], [[sent('Ship today')], [sent('Ship today')], 'sent'])
   assert.equal((await answers.answer(request(pick(1)))).result, 'sent')
   assert.equal(o.sends.length, 1)
   const reopened = panel(answers)
@@ -243,7 +408,7 @@ test('an answer is remembered when the worker starts over', async () => {
   await first.wait()
   second.reply.pick(0, 1)
   await second.wait()
-  assert.deepEqual([second.at.phase, second.at.said, o.sends.length], ['sent', ['Ship today'], 1])
+  assert.deepEqual([second.at.phase, second.at.given, o.sends.length], ['sent', [sent('Ship today')], 1])
 })
 
 test('an unconfirmed send repeats only on Try again, as the same request', async () => {
@@ -252,7 +417,7 @@ test('an unconfirmed send repeats only on Try again, as the same request', async
   const { reply, at, wait } = await ready(o)
   reply.pick(0, 0)
   await wait()
-  assert.deepEqual([at.phase, at.canRetry, at.said], ['unsure', true, ['Ship today']])
+  assert.deepEqual([at.phase, at.canRetry, at.given], ['unsure', true, [{ state: 'unsure', said: 'Ship today' }]])
   await reply.load()
   reply.pick(0, 1)
   await wait()

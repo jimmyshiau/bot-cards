@@ -877,6 +877,44 @@ button.item-title:hover {
   display: flex;
   gap: 5px;
 }
+.ask-acts {
+  align-items: center;
+}
+.ask-count {
+  margin-left: 3px;
+  font: 10.5px/1.3 var(--mono);
+  color: var(--muted);
+}
+/* A question older than the chat's last message */
+.asked {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  margin-top: 1px;
+  font-size: 11px;
+  text-align: left;
+  color: var(--muted);
+}
+.asked-why {
+  color: var(--fg);
+}
+.asked-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.asked-q {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.asked:hover .asked-q {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .ask-sending {
   position: relative;
   display: flex;

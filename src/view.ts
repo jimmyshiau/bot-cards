@@ -1,5 +1,24 @@
 // What the panel shows from a board and the person's choices. Pure, so filters and counts are testable.
-import { STATUSES, type AskQuestion, type Board, type BotCard, type ChatCard, type ItemCard, type Pick, type Status } from './protocol'
+import { STATUSES, STATUS_RANK, type AskQuestion, type Board, type BotCard, type ChatCard, type ItemCard, type Pick, type Status } from './protocol'
+
+/** The board with the question of these items open, as if no message had come in since: someone is answering there. */
+export function keepOpen(board: Board, held: (item: ItemCard) => boolean): Board {
+  const stronger = <T extends { status: Status }>(card: T, status: Status): T => (STATUS_RANK[status] > STATUS_RANK[card.status] ? { ...card, status } : card)
+  const bots = board.bots.map((bot) => {
+    const chats = bot.chats.map((chat) => {
+      if (!chat.items.some((item) => item.since && held(item))) return chat
+      let asks = false
+      const items = chat.items.map((item): ItemCard => {
+        if (!item.since || !held(item)) return item
+        asks = true
+        return { ...item, since: null, status: 'needs-you', word: 'Needs you' }
+      })
+      return asks ? stronger({ ...chat, items }, 'needs-you') : chat
+    })
+    return chats.some((c, i) => c !== bot.chats[i]) ? stronger({ ...bot, chats }, chats.some((c) => c.status === 'needs-you') ? 'needs-you' : 'idle') : bot
+  })
+  return { ...board, bots }
+}
 
 export type Prefs = {
   /** Empty: every status. */
@@ -87,7 +106,12 @@ export function summary(chats: ChatCard[]): string {
   return parts.join(' · ')
 }
 
-/** Each question's answer in words: the picked options in their order, then what was typed. */
+/** The questions these picks answer. */
+export function answeredIn(picks: Pick[]): number[] {
+  return picks.flatMap((p, q) => (p?.options?.length || String(p?.other ?? '').trim() ? [q] : []))
+}
+
+/** Each question's answer in words: the picked options in their order, then what was typed. Empty: not answered. */
 export function saidBy(questions: AskQuestion[], picks: Pick[]): string[] {
   return questions.map((q, i) =>
     [...[...picks[i].options].sort((a, b) => a - b).map((at) => q.options[at].label), picks[i].other.trim()].filter(Boolean).join(', ')

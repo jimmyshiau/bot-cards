@@ -6,7 +6,17 @@ import type { AskView, Board, Gpu, Machine, Pressure, Usage } from '../src/proto
 const uidOf = (n: number) => `0a1b2c3d-0000-4000-8000-${String(n).padStart(12, '0')}`
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
-export const sampleBoard = (now: number): Board => buildBoard(sampleInputs(now))
+/** `messages`: chats, by number, that a message came into half a minute ago, and whether they are still on it. */
+export function sampleBoard(now: number, messages: Record<number, 'replying' | 'over'> = {}): Board {
+  const inputs = sampleInputs(now)
+  const at = now - 30_000
+  for (const [n, state] of Object.entries(messages)) {
+    inputs.since = { ...inputs.since, [id(Number(n))]: { at, replying: state === 'replying' } }
+    const pane = inputs.agents.find((a) => a.orcaSessionId === id(Number(n)))!
+    Object.assign(pane, { state: state === 'replying' ? 'working' : 'done', updatedAt: at })
+  }
+  return buildBoard(inputs)
+}
 
 function sampleInputs(now: number): BoardInputs {
   const ago = (min: number) => now - min * 60_000
@@ -64,7 +74,7 @@ function sampleInputs(now: number): BoardInputs {
         item(8, 11, 'in_progress', '修正手機結帳頁面在日圓、台幣與美元之間切換時金額顯示不一致的問題', 2, { links: link('w5', 'w6') })
       ],
       Release: [
-        item(12, 20, 'needs_you', 'Release notes for 2.5', 14, { question: 'Who gets the notes? (+1 more)', questionEvent: 'e12', links: link('w9') })
+        item(12, 20, 'needs_you', 'Release notes for 2.5', 14, { question: 'Who gets the notes? (+2 more)', questionEvent: 'e12', links: link('w9') })
       ]
     },
     agents: [
@@ -126,7 +136,7 @@ export function sampleMachine(now: number, cpu = 12, usedGb = 14.4, pressure: Pr
   return { at: now, cores: 10, total: 24 * GB, samples: [...samples.slice(0, -1), { at: now, cpu, used: usedGb * GB, pressure, swap: 2.1 * GB, ...percents((use) => use) }], graphics }
 }
 
-const open = { block: null, state: 'open' as const, said: [], canRetry: false }
+const open = { block: null, given: [], canRetry: false }
 
 /** The questions behind the Needs you items above, by item id. */
 export const sampleAsks: Record<string, AskView> = {
@@ -156,7 +166,8 @@ export const sampleAsks: Record<string, AskView> = {
       context: 'The notes are written.',
       questions: [
         { prompt: 'Who gets the notes?', options: [{ label: 'Customers', detail: '' }, { label: 'The support team', detail: 'With the known issues' }], recommended: null, multi: true },
-        { prompt: 'When do they go out?', options: [{ label: 'Today', detail: '' }, { label: 'Monday morning', detail: '' }], recommended: 1, multi: false }
+        { prompt: 'When do they go out?', options: [{ label: 'Today', detail: '' }, { label: 'Monday morning', detail: '' }], recommended: 1, multi: false },
+        { prompt: 'Does the old version stay online?', options: [{ label: 'For one more month', detail: '' }, { label: 'No', detail: '' }], recommended: 0, multi: false }
       ]
     }
   }

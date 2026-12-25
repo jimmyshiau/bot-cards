@@ -1,16 +1,18 @@
 // Answers a "Needs you" question: reads it word for word, and sends the owner's words to the chat that
 // asked, once. Based on Fleet Flow's answers.js by ClayGao (MIT).
 import { OrcaError, type RunOrca } from './cli'
-import type { AnswerRequest, AnswerResult, Ask, AskBlock, AskQuestion, AskView, Pick } from './protocol'
-import { saidBy } from './view'
+import type { AnswerRequest, AnswerResult, Ask, AskBlock, AskQuestion, AskView, GivenList, Pick } from './protocol'
+import { MAX_QUESTIONS } from './reply'
+import { answeredIn, saidBy } from './view'
 
-const MAX_QUESTIONS = 5
 const MAX_OPTIONS = 8
 const MAX_TEXT = 6000
 const MAX_OTHER = 2000
 const MAX_SEND = 24_000
 const MAX_PAGES = 60
 const MAX_KEPT = 200
+/** Of a question that is only named as still open. */
+const MAX_NAMED = 200
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const EVENT = /^e\d{1,15}$/
@@ -63,36 +65,57 @@ export function pickAsk(item: any, events: any[]): Read {
   return { ask, block: ask.chatId === obj(item.chat).id ? null : 'moved' }
 }
 
-export function answerText(number: number, questions: AskQuestion[], picks: Pick[]): string {
-  return saidBy(questions, picks)
-    .map((said, i) => {
-      const which = questions.length > 1 ? `question ${i + 1} of ${questions.length}` : 'question'
-      return `${said}\n(Answer to item #${number}, ${which}: ${questions[i].prompt.replace(/\s+/g, ' ')})`
+const which = (questions: AskQuestion[], q: number) => (questions.length > 1 ? `question ${q + 1} of ${questions.length}` : 'question')
+
+/** `open`: the questions no answer went out for, now or before. */
+export function answerText(number: number, questions: AskQuestion[], picks: Pick[], open: number[] = []): string {
+  const said = saidBy(questions, picks)
+  const parts = answeredIn(picks).map((q) => `${said[q]}\n(Answer to item #${number}, ${which(questions, q)}: ${questions[q].prompt.replace(/\s+/g, ' ')})`)
+  if (open.length) {
+    const names = open.map((q) => {
+      const prompt = Array.from(questions[q].prompt.replace(/\s+/g, ' '))
+      return `${which(questions, q)} (${prompt.length > MAX_NAMED ? `${prompt.slice(0, MAX_NAMED - 1).join('')}…` : prompt.join('')})`
     })
-    .join('\n\n')
+    const last = names.pop()
+    parts.push(`The owner has not answered ${names.length ? `${names.join(', ')} and ` : ''}${last} of item #${number} yet.`)
+  }
+  return parts.join('\n\n')
 }
 
+/** One entry per question, at least one of them answered, and each answer one its question can take. */
 export function validPicks(questions: AskQuestion[], picks: unknown): picks is Pick[] {
   if (!Array.isArray(picks) || picks.length !== questions.length) return false
-  return questions.every((q, i) => {
+  const fits = questions.every((q, i) => {
     const { options, other } = obj(picks[i])
     if (!Array.isArray(options) || typeof other !== 'string' || other.length > MAX_OTHER) return false
     if (new Set(options).size !== options.length) return false
     if (!options.every((at) => Number.isInteger(at) && at >= 0 && at < q.options.length)) return false
-    const count = options.length + (other.trim() ? 1 : 0)
-    return q.multi ? count > 0 : count === 1
+    return q.multi || options.length + (other.trim() ? 1 : 0) <= 1
   })
+  return fits && answeredIn(picks).length > 0
 }
 
-type Kept = {
+type Send = {
   state: 'sending' | 'sent' | 'unsure'
+  /** The questions it answers, and with what. */
+  at: number[]
   said: string[]
   chatId: string
   text: string
   /** Orca's id for a send it did not confirm; replaying it never sends twice. */
   requestId: string | null
-  done: Promise<AnswerResult>
 }
+/** All that went out for one asking of one item. `busy`: a send is on its way. */
+type Kept = { sends: Send[]; busy: Promise<unknown> | null }
+
+function givenOf(kept: Kept | undefined, questions = 0): GivenList {
+  const given: GivenList = Array(questions).fill(null)
+  for (const { state, at, said } of kept?.sends ?? []) {
+    if (state !== 'sending') at.forEach((q, i) => (given[q] = { state, said: said[i] }))
+  }
+  return Array.from(given, (g) => g ?? null)
+}
+const repeatable = (kept: Kept | undefined) => kept?.sends.find((s) => s.state === 'unsure' && s.requestId)
 
 export type AnswerSources = {
   run: RunOrca
@@ -103,7 +126,7 @@ export type AnswerSources = {
 }
 
 export function createAnswers({ run, botOf, chatOpen }: AnswerSources) {
-  /** By item and question. Every panel asks this one worker, so a second press finds the first. */
+  /** By item and asking. Every panel asks this one worker, so a second press finds the first. */
   const kept = new Map<string, Kept>()
   /** Where in a long history the open question was found, so later reads start there. */
   const starts = new Map<string, string>()
@@ -131,17 +154,11 @@ export function createAnswers({ run, botOf, chatOpen }: AnswerSources) {
     throw new Error('its history could not be read to the end')
   }
 
-  const viewKept = (k: Kept) => ({ state: k.state === 'sent' ? ('sent' as const) : ('unsure' as const), said: k.said, canRetry: !!k.requestId })
-
   function view(uid: string, { ask, block }: Read, closed: boolean): AskView {
-    if (!ask) return { ask: null, block: null, state: 'open', said: [], canRetry: false }
+    if (!ask) return { ask: null, block: null, given: [], canRetry: false }
     const { event, context, questions } = ask
     const old = kept.get(`${uid}|${event}`)
-    return {
-      ask: { event, context, questions },
-      block: block ?? (closed ? 'closed' : null),
-      ...(old ? viewKept(old) : { state: 'open' as const, said: [], canRetry: false })
-    }
+    return { ask: { event, context, questions }, block: block ?? (closed ? 'closed' : null), given: givenOf(old, questions.length), canRetry: !!repeatable(old) }
   }
 
   async function get(input: { uid: string }): Promise<AskView> {
@@ -149,11 +166,13 @@ export function createAnswers({ run, botOf, chatOpen }: AnswerSources) {
     const bot = UUID.test(String(uid)) ? botOf(uid) : null
     if (!bot) throw new Error('this item is no longer open')
     const got = await read(uid)
-    if (got.ask) await kept.get(`${uid}|${got.ask.event}`)?.done
+    if (got.ask) await kept.get(`${uid}|${got.ask.event}`)?.busy
     return view(uid, got, !!got.ask?.chatId && !chatOpen(bot, got.ask.chatId))
   }
 
-  async function deliver(uid: string, bot: string, req: AnswerRequest, entry: Kept, retry: boolean): Promise<AnswerResult> {
+  /** Sends, and says what became of it. Null: nothing went out, for the reason in `why`. */
+  async function deliver(uid: string, bot: string, req: AnswerRequest, given: GivenList, send: Send, retry: boolean): Promise<{ state: 'sent' | 'unsure' } | { state: null; why: AnswerResult }> {
+    const no = (error: string) => ({ state: null, why: { result: 'failed' as const, error } })
     let got: Read
     let closed = false
     try {
@@ -161,56 +180,70 @@ export function createAnswers({ run, botOf, chatOpen }: AnswerSources) {
       got = await read(uid)
       closed = !chats.some((c) => c?.id === got.ask?.chatId && !c.closed)
     } catch (e) {
-      return { result: 'failed', error: `The question could not be checked, so nothing was sent: ${(e as Error).message}` }
+      return no(`The question could not be checked, so nothing was sent: ${(e as Error).message}`)
     }
     const { ask } = got
-    if (!ask || ask.event !== req.event || got.block || closed) return { result: 'changed', view: view(uid, got, closed) }
+    if (!ask || ask.event !== req.event || got.block || closed) return { state: null, why: { result: 'changed', view: view(uid, got, closed) } }
     if (!retry) {
-      if (!validPicks(ask.questions, req.picks)) return { result: 'failed', error: 'That answer does not fit the question. Nothing was sent.' }
-      entry.text = answerText(ask.number, ask.questions, req.picks)
-      entry.said = saidBy(ask.questions, req.picks)
-      entry.chatId = ask.chatId!
-      if (entry.text.startsWith('/')) return { result: 'failed', error: 'An answer cannot start with “/”. Nothing was sent.' }
-      if (ODD.test(entry.text) || entry.text.length > MAX_SEND) return { result: 'failed', error: 'This text cannot be sent. Nothing was sent.' }
+      if (!validPicks(ask.questions, req.picks)) return no('That answer does not fit the question. Nothing was sent.')
+      send.at = answeredIn(req.picks)
+      const before = arr(req.before)
+      const open = ask.questions.map((_, q) => q).filter((q) => !send.at.includes(q) && !given[q] && !before.includes(q))
+      const said = saidBy(ask.questions, req.picks)
+      send.said = send.at.map((q) => said[q])
+      send.text = answerText(ask.number, ask.questions, req.picks, open)
+      send.chatId = ask.chatId!
+      if (send.text.startsWith('/')) return no('An answer cannot start with “/”. Nothing was sent.')
+      if (ODD.test(send.text) || send.text.length > MAX_SEND) return no('This text cannot be sent. Nothing was sent.')
     }
     try {
-      const again = retry ? ['--retry-request', entry.requestId!] : []
-      const r = await run(['agent', 'send', '--id', `orca_session_id:${entry.chatId}`, `--text=${entry.text}`, ...again])
-      if (obj(r).status === 'accepted') return { result: 'sent', said: entry.said }
+      const again = retry ? ['--retry-request', send.requestId!] : []
+      const r = await run(['agent', 'send', '--id', `orca_session_id:${send.chatId}`, `--text=${send.text}`, ...again])
+      if (obj(r).status === 'accepted') return { state: 'sent' }
     } catch (e) {
       const error = e instanceof OrcaError ? e : null
-      if (!retry && error?.unsent) return { result: 'failed', error: `Orca refused it, so nothing was sent: ${error.message}` }
-      if (!retry && error?.requestId && UUID.test(error.requestId)) entry.requestId = error.requestId
+      if (!retry && error?.unsent) return no(`Orca refused it, so nothing was sent: ${error.message}`)
+      if (!retry && error?.requestId && UUID.test(error.requestId)) send.requestId = error.requestId
     }
-    return { result: 'unsure', said: entry.said, canRetry: !!entry.requestId }
+    return { state: 'unsure' }
   }
 
-  /** Sends one answer. The same question is never sent to twice, whatever is pressed. */
+  /** Sends the answers given in one message. No question is ever answered twice, whatever is pressed. */
   async function answer(req: AnswerRequest): Promise<AnswerResult> {
     const key = `${req.uid}|${req.event}`
+    // Checked again after each wait, with nothing in between: of two presses at once, one waits for the other.
+    while (kept.get(key)?.busy) await kept.get(key)!.busy
     const old = kept.get(key)
-    if (old?.state === 'sending') return old.done
-    if (old?.state === 'sent') return { result: 'sent', said: old.said }
-    // Only a press on "Try again" repeats a send, and only the one Orca gave an id for.
-    if (old ? !req.retry || !old.requestId : req.retry) {
-      return { result: 'unsure', said: old?.said ?? [], canRetry: !!old?.requestId }
+    const given = givenOf(old)
+    const known = (result: 'sent' | 'unsure'): AnswerResult => ({ result, given: givenOf(kept.get(key)), canRetry: !!repeatable(kept.get(key)) })
+    const again = req.retry ? repeatable(old) : undefined
+    // Only a press on "Try again" repeats a send, and only one Orca gave an id for.
+    if (req.retry && !again) return known('unsure')
+    if (!req.retry) {
+      const asked = answeredIn(arr(req.picks))
+      if (asked.length && asked.every((q) => given[q])) return known(asked.every((q) => given[q]!.state === 'sent') ? 'sent' : 'unsure')
+      if (asked.some((q) => given[q] || arr(req.before).includes(q))) return { result: 'failed', error: 'One of these questions was answered already. Nothing was sent.', given }
     }
     const bot = UUID.test(String(req.uid)) ? botOf(req.uid) : null
-    if (!bot) return old ? { result: 'unsure', said: old.said, canRetry: true } : { result: 'failed', error: 'This item is no longer open. Nothing was sent.' }
-    const entry: Kept = old ?? { state: 'sending', said: [], chatId: '', text: '', requestId: null, done: Promise.resolve() as any }
-    entry.state = 'sending'
-    entry.done = deliver(req.uid, bot, req, entry, !!old).then((out) => {
-      if (out.result === 'sent') entry.state = 'sent'
-      else if (old || out.result === 'unsure') entry.state = 'unsure'
-      else kept.delete(key)
-      return out
-    })
+    if (!bot) return again ? known('unsure') : { result: 'failed', error: 'This item is no longer open. Nothing was sent.' }
+    const entry: Kept = old ?? { sends: [], busy: null }
+    const send: Send = again ?? { state: 'sending', at: [], said: [], chatId: '', text: '', requestId: null }
+    if (!again) entry.sends.push(send)
     kept.set(key, entry)
-    for (const [k, { state }] of kept) {
+    const work = deliver(req.uid, bot, req, given, send, !!again).then((out): AnswerResult => {
+      entry.busy = null
+      if (out.state) send.state = out.state
+      // A first send that stays in doubt does so whatever happened to this one.
+      else if (!again) entry.sends.splice(entry.sends.indexOf(send), 1)
+      if (!entry.sends.length) kept.delete(key)
+      return out.state ? known(out.state) : out.why
+    })
+    entry.busy = work
+    for (const [k, { busy }] of kept) {
       if (kept.size <= MAX_KEPT) break
-      if (state !== 'sending') kept.delete(k)
+      if (!busy) kept.delete(k)
     }
-    return entry.done
+    return work
   }
 
   return { get, answer }

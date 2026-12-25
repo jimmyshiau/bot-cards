@@ -1,4 +1,5 @@
 // Builds the board from what Orca reports. Pure: no IO, so every status rule is testable.
+import type { Since } from './since'
 import { plainLine } from './talk'
 import {
   STATUS_RANK,
@@ -19,6 +20,7 @@ export type RawChat = {
   id: string
   title?: string | null
   lastActivityAt?: number | null
+  lastAsked?: string | null
   lastSaid?: string | null
   home?: boolean
   closed?: boolean
@@ -106,6 +108,8 @@ export type BoardInputs = {
   /** Workers Orca no longer lists, kept only to follow who started whom. */
   lineage?: RawWorker[]
   outcomes: Record<string, Outcome>
+  /** Chats a new message came into, as far as that is certain. */
+  since?: Record<string, Since>
   errors: string[]
 }
 
@@ -380,11 +384,18 @@ function placeUnlisted(into: Placed, link: RawItemLink, seen: WorkerCard | null)
   if (working) into.live = true
 }
 
-function itemCard(item: RawItem, key: string, placed: Placed, chatReplying: boolean, open: OpenRequest | null): ItemCard {
+/** Is there an open question that is older than the message? Any change to the item since makes it a new one. */
+export const askedBefore = (item: RawItem, at: number): boolean =>
+  item.status === 'needs_you' && !!item.uid && !!item.questionEvent && item.lastActivityAt !== null && item.lastActivityAt < at
+
+function itemCard(item: RawItem, key: string, placed: Placed, chatReplying: boolean, wrote: Since | undefined, open: OpenRequest | null): ItemCard {
   if (item.status === 'needs_you') keepForReview(placed)
+  const since = wrote && askedBefore(item, wrote.at) ? { at: wrote.at, replying: wrote.replying && chatReplying } : null
   const status: Status =
     item.status === 'needs_you'
-      ? 'needs-you'
+      ? since?.replying
+        ? 'working'
+        : 'needs-you'
       : item.status === 'in_progress' && (placed.live || chatReplying)
         ? 'working'
         : item.status === 'waiting' || item.status === 'planned'
@@ -397,10 +408,11 @@ function itemCard(item: RawItem, key: string, placed: Placed, chatReplying: bool
     number: item.number,
     title: clean(item.title, 200) ?? `Item ${item.number}`,
     status,
-    word: ITEM_WORD[item.status] ?? clean(item.status.replace(/_/g, ' ')) ?? 'Open',
+    word: since?.replying ? 'Working' : ITEM_WORD[item.status] ?? clean(item.status.replace(/_/g, ' ')) ?? 'Open',
     at: item.lastActivityAt,
     note,
     ask: item.status === 'needs_you' && item.uid && item.questionEvent ? { uid: item.uid, event: item.questionEvent } : null,
+    since,
     workers: placed.workers.sort(newest),
     finished: placed.finished,
     open
@@ -595,7 +607,7 @@ export function buildBoard(inputs: BoardInputs): Board {
       const own = ownStatus(ctx, chat.id, agent, at)
       const open: OpenRequest | null = chat.id.startsWith('items:') ? null : { kind: 'bot-chat', bot: bot.name, chatId: chat.id }
       const items = chatItems
-        .map((i) => itemCard(i.raw, i.key, i.placed, agent?.state === 'working', open))
+        .map((i) => itemCard(i.raw, i.key, i.placed, agent?.state === 'working', inputs.since?.[chat.id], open))
         .sort(newest)
       const workers = placed.workers.sort(newest)
       const status = topStatus([

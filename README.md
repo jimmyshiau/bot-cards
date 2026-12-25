@@ -93,6 +93,10 @@ name, as the words you chose or typed plus one line that names the item and the 
 
 - One question with one answer: pressing an option, or Enter in "Other…", is the answer. Several questions,
   or several picks: choose first, then press Send.
+- With several questions, Send works as soon as one is answered, and `1 of 3 answered` is next to it. Only what you
+  answered is sent; a recommended option is never sent for you. The message ends with a line that names the questions
+  you have not answered yet. The card then shows what was sent, and what is left open can still be answered. No question
+  is sent twice.
 - Every answer waits 3 seconds, with Undo. Hiding or closing the panel in that time sends nothing.
 - Right before sending, the item is read again. If the question changed, was answered, or its chat closed,
   nothing is sent and the card shows the new state.
@@ -101,7 +105,29 @@ name, as the words you chose or typed plus one line that names the item and the 
 - Only "Open chat" is offered when the chat is closed, the question was asked in another chat, or it cannot
   be read exactly. Permission prompts, and chats that wait without an item, are answered in the chat.
 
+![One of three questions answered, made-up data](docs/parts-400-dark.png)
+
 Nothing is ever sent on load, on refresh or by itself.
+
+### When you write in the chat instead
+
+A question that was asked before a new message in its chat folds to one line. While the chat replies, the item reads
+Working, with `New message in the chat`, and counts as Working. After the reply it is Needs you again, still folded,
+marked `Asked before the last message`. Press the line to see the question and its buttons; they still work. As soon as
+the bot asks something new or changes the item, the card is open again. A question you are answering never folds, nor one
+you have answered in part. Only the drawing changes: the plugin does not close, answer or edit anything.
+
+![Folded while the chat replies, made-up data](docs/since-400-dark.png)
+
+Orca does not say who wrote a message, so the plugin goes by what it can tell. Mail from bots, workers and items, Orca's
+own notes, answers sent from a card and messages from Slack do not count. When it is not sure, the card stays open.
+
+- The first run of an automation in a chat, or a message another agent sends with `orca agent send`, looks like any
+  other message and folds the question too.
+- Words that were already said in the chat do not count, because a repeating automation sends the same ones each time.
+  A short text you repeat, such as "ok", therefore leaves the card open.
+- The card also stays open after a message sent while the chat was still busy, one sent while the panel was closed, one
+  with only a picture, a slash command, and right after the plugin starts.
 
 ## Access
 
@@ -118,7 +144,7 @@ only these `orca` commands (all with `--json`):
 | `orchestration worker-list --terminal-state retained` and `reclaimable`, `--limit 100` | once a minute |
 | `orchestration dispatch-show --task <id>` | once per worker and state, at most 16 a refresh |
 | `orchestration task-list --run <id>` | when a worker on screen has no title yet |
-| `agent read <session> --limit 60` | reads an agent's messages: only for a card whose arrow you opened, as described above |
+| `agent read <session> --limit 60` | reads an agent's messages: for a card whose arrow you opened, as described above; and when a chat with an older open question starts a new turn, to see whether a new message began it (up to 6 tries while working and 6 after) |
 | `diagnostics memory` | every 10 s while the panel is visible, for the bot cards |
 | `bot list` | once a minute |
 | `bot chats --bot <name> --all` | per bot, every 30 s or when one of its chats changes state |

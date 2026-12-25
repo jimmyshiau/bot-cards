@@ -65,6 +65,8 @@ export type ItemCard = {
   note: string | null
   /** The question that can be answered on the card, for Needs you. */
   ask: { uid: string; event: string } | null
+  /** A message came into the chat after its question was asked: when, and whether the chat is still on it. */
+  since: { at: number; replying: boolean } | null
   workers: WorkerCard[]
   /** Linked workers that ended more than 30 minutes ago. */
   finished: number
@@ -148,29 +150,33 @@ export type Ask = { event: string; context: string; questions: AskQuestion[] }
 /** Why a question can only be answered in its chat. */
 export type AskBlock = 'closed' | 'moved' | 'unreadable'
 
+/** An answer that went out, in words. `unsure`: Orca did not confirm it. */
+export type Given = { state: 'sent' | 'unsure'; said: string }
+
+/** By question; null for one that is still open. */
+export type GivenList = Array<Given | null>
+
 export type AskView = {
   /** Null: nothing waits for the owner any more. */
   ask: Ask | null
   block: AskBlock | null
-  state: 'open' | 'sent' | 'unsure'
-  /** What was sent, one per question. */
-  said: string[]
+  given: GivenList
   canRetry: boolean
 }
 
-/** One question's answer: option numbers from 0, and typed words. */
+/** One question's answer: option numbers from 0, and typed words. Neither: the question is left open. */
 export type Pick = { options: number[]; other: string }
 
-export type AnswerRequest = { uid: string; event: string; picks: Pick[]; retry: boolean }
+/** `picks`: one per question. `before`: questions the panel knows an answer went out for. */
+export type AnswerRequest = { uid: string; event: string; picks: Pick[]; before: number[]; retry: boolean }
 
 export type AnswerResult =
-  | { result: 'sent'; said: string[] }
-  /** Orca did not confirm it. */
-  | { result: 'unsure'; said: string[]; canRetry: boolean }
+  /** `given`: every answer the worker knows of. Unsure: Orca did not confirm it. */
+  | { result: 'sent' | 'unsure'; given: GivenList; canRetry: boolean }
   /** Nothing was sent: the question is not the one on the card, or its chat cannot take an answer. */
   | { result: 'changed'; view: AskView }
-  /** Nothing was sent. */
-  | { result: 'failed'; error: string }
+  /** Nothing was sent. `given`: some of these questions were answered before. */
+  | { result: 'failed'; error: string; given?: GivenList }
 
 /** A bot's picture: its uploaded image, or its mascot drawn on its color. */
 export type BotAvatar = { src: string | null; color: string | null }

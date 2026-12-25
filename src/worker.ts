@@ -90,6 +90,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const id = sessionIdOfPane(event.paneKey)
     const outcome = event.mainAgent?.outcome
     if (id) {
+      // The chat's own agent: its helpers can still work when its turn is over.
+      reader.since.changed(id, event.mainAgent?.state ?? event.state, event.mainAgent?.stateStartedAt ?? event.receivedAt)
       if (event.state === 'done' && outcome === 'failure') reader.outcomes[id] = { outcome, at: event.receivedAt }
       else if (event.state === 'working' || event.state === 'done') delete reader.outcomes[id]
     }

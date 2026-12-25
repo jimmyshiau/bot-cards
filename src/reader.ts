@@ -3,6 +3,7 @@
 // lookup per worker the first time it is seen or its state changes.
 import type { RunOrca } from './cli'
 import {
+  askedBefore,
   buildBoard,
   ownersOf,
   type BoardInputs,
@@ -16,6 +17,7 @@ import {
   type RawWorkspace
 } from './model'
 import type { Board, Usage } from './protocol'
+import { createSince, isNewMessage } from './since'
 import { usageOf } from './usage'
 
 const BOTS_TTL = 60_000
@@ -98,6 +100,7 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
   const titlesAskedAt = new Map<string, number>()
   const lineage = new Map<string, RawWorker>()
   const outcomes: Record<string, Outcome> = {}
+  const since = createSince()
   /** What the newest board was built from. */
   let known: BoardInputs | null = null
   let usage: Cached<Promise<unknown>> | null = null
@@ -122,14 +125,34 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
         id: String(c.id),
         title: text(c.title),
         lastActivityAt: parseTime(c.lastActivityAt),
+        lastAsked: text(c.lastAsked),
         lastSaid: text(c.lastSaid),
         home: !!c.home,
         closed: !!c.closed
       }))
       chats.set(bot, { at: now, value })
+      await Promise.all(value.map((c) => findMessage(bot, c)))
     } catch (e) {
       errors.add((e as Error).message)
       chats.set(bot, { at: now, value: chats.get(bot)?.value ?? [] })
+    }
+  }
+
+  /** Does this chat have a question that is older than its turn? Only then does it matter who began the turn. */
+  const waits = (bot: string, chatId: string, start: number | null): boolean =>
+    start !== null && !!items.get(bot)?.value.some((item) => item.chatId === chatId && askedBefore(item, start))
+
+  /** Reads a conversation, once a turn at most, to know whether a new message began the turn. */
+  async function findMessage(bot: string, chat: RawChat): Promise<void> {
+    const unsure = since.asked(chat.id, chat.lastAsked, chat.lastActivityAt ?? null)
+    const start = since.open(chat.id)
+    if (!unsure || start === null || !waits(bot, chat.id, start)) return
+    try {
+      const { entries } = await run<{ entries: unknown }>(['agent', 'read', `orca_session_id:${chat.id}`, '--limit', '60'])
+      const isNew = isNewMessage(String(chat.lastAsked).replace(/\s+/g, ' ').trim(), entries)
+      if (isNew !== null) since.found(chat.id, chat.lastAsked, start, isNew)
+    } catch {
+      // Not known, so its questions stay as they are.
     }
   }
 
@@ -170,7 +193,9 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
     const old: Array<{ at: number; read: () => Promise<void> }> = []
     for (const name of names) {
       const state = (states.get(name) ?? []).sort().join(' ')
-      const changed = paneStates.has(name) && paneStates.get(name) !== state
+      const known = chats.get(name)?.value ?? []
+      const unsure = known.filter((c) => waits(name, c.id, since.open(c.id)) && since.again(c.id)).length > 0
+      const changed = unsure || (paneStates.has(name) && paneStates.get(name) !== state)
       paneStates.set(name, state)
       const c = chats.get(name)
       const i = items.get(name)
@@ -319,7 +344,10 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
     const [botList, , , workers] = await Promise.all([
       readBots(now, errors),
       run<{ agents: RawAgent[] }>(['agent', 'list']).then(
-        (r) => void (agents = list(r.agents)),
+        (r) => {
+          agents = list(r.agents)
+          for (const a of agents) if (a.orcaSessionId) since.seen(a.orcaSessionId, a.state)
+        },
         (e: Error) => void errors.add(e.message)
       ),
       workspaces().then(
@@ -340,6 +368,10 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
       workers,
       lineage: [...lineage.values()].reverse(),
       outcomes,
+      since: Object.fromEntries(Object.values(pick(chats)).flat().flatMap((c) => {
+        const found = since.of(c.id)
+        return found ? [[c.id, found]] : []
+      })),
       errors: [...errors]
     }
     return buildBoard(known)
@@ -367,6 +399,7 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
     read,
     readUsage,
     outcomes,
+    since,
     hasBot: (name: string) => !!bots?.value.some((b) => b.name === name),
     botOfItem(uid: string): string | null {
       for (const [bot, entry] of items) if (entry.value.some((i) => i.uid === uid)) return bot

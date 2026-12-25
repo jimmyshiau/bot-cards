@@ -1,5 +1,5 @@
 // Draws the panel in a headless Chrome with made-up data, checks clicks and keys, and saves PNGs.
-//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|messages|messages2|wide|scrollbar|config]      CHROME=<path to a Chrome or Chromium binary>
+//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|parts|since|messages|messages2|wide|scrollbar|config]      CHROME=<path to a Chrome or Chromium binary>
 // Needs Node 22.13 or newer. Development only; Orca never loads this file.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -21,13 +21,13 @@ const THEMES = {
   light: { background: '#ffffff', foreground: '#0a0a0a', card: '#ffffff', 'muted-foreground': '#737373', accent: '#f5f5f5', border: '#e5e5e5', ring: '#a1a1a1', destructive: '#e40014' }
 }
 const stub = (theme) => `<style>:root{${Object.entries(THEMES[theme]).map(([k, v]) => `--orca-${k}:${v}`).join(';')}}</style>
-<script>document.documentElement.className='${theme}';window.opened=[];window.answered=[];window.reads=[];window.more=0;window.failRead=false;window.usageReads=0;window.failUsage=false;window.machineReads=0;window.busyNow=[12,14.4];window.beat=()=>{};window.saved={backgroundMonitoring:true,statusBarItem:false};window.settingReads=0;window.failSettings=false;window.failSave=false;window.heard=[];
+<script>document.documentElement.className='${theme}';window.opened=[];window.answered=[];window.reads=[];window.more=0;window.failRead=false;window.usageReads=0;window.failUsage=false;window.machineReads=0;window.busyNow=[12,14.4];window.beat=()=>{};window.messages={};window.given={};window.saved={backgroundMonitoring:true,statusBarItem:false};window.settingReads=0;window.failSettings=false;window.failSave=false;window.heard=[];
 const data=import('/dev/fixtures.ts');const start=Date.now();window.shift=0;
 window.orca={settings:{async get(){window.settingReads++;if(window.failSettings)throw new Error('down');return{...window.saved}},async set(k,v){if(window.failSave)throw new Error('refused');window.saved[k]=v;window.heard.forEach(f=>f({key:k}))},onDidChange(f){window.heard.push(f);return{dispose(){}}}},plugin:{on(){},async request(name,input){
   const m=await data;
-  if(name==='board.get'){const b=m.sampleBoard(start);if(window.shift){b.bots.unshift({...b.bots[3],id:'new',name:'New bot'})}return b}
-  if(name==='ask.get')return structuredClone(m.sampleAsks[input.uid]);
-  if(name==='ask.answer'){window.answered.push(input);return{result:'sent',said:['(sent)']}}
+  if(name==='board.get'){const b=m.sampleBoard(start,window.messages);if(window.shift){b.bots.unshift({...b.bots[3],id:'new',name:'New bot'})}return b}
+  if(name==='ask.get'){const a=structuredClone(m.sampleAsks[input.uid]);return{...a,given:window.given[input.uid]??a.ask.questions.map(()=>null)}}
+  if(name==='ask.answer'){window.answered.push(input);const v=await import('/src/view.ts');const qs=m.sampleAsks[input.uid].ask.questions;const said=v.saidBy(qs,input.picks);const g=window.given[input.uid]??=qs.map(()=>null);said.forEach((s,q)=>{if(s)g[q]={state:'sent',said:s}});return{result:'sent',given:structuredClone(g),canRetry:false}}
   if(name==='talk.get'){window.reads.push(input.session);if(window.failRead)throw new Error('down');return (await import('/src/talk.ts')).pickTalk(m.sampleTalk(input.session,window.more),()=>'客服小幫手')}
   if(name==='usage.get'){window.usageReads++;if(window.failUsage)throw new Error('down');return m.sampleUsage(start)}
   if(name==='machine.get'){window.machineReads++;if(window.failUsage)throw new Error('down');return m.sampleMachine(Date.now(),...window.busyNow)}
@@ -464,7 +464,7 @@ try {
     await show(380, 'dark', null)
     await click(`${MANY} [data-option="0.0"]`)
     await click(`${MANY} [data-option="0.1"]`)
-    check('Send waits for every question', await js(`document.querySelector('${MANY} [data-f="send"]').disabled`))
+    check('Send works with one of three answered', !(await js(`document.querySelector('${MANY} [data-f="send"]').disabled`)))
     await click(`${MANY} [data-option="1.1"]`)
     await click(`${MANY} [data-f="send"]`)
     check('several questions count down too', (await phase(MANY)) === 'pending')
@@ -481,6 +481,95 @@ try {
     check('and is still shown after the panel opens again', (await phase(ONE)) === 'sent')
     check('answering opened no chat', (await js('window.opened.length')) === 0)
 
+  }
+
+  const text = (selector) => js(`document.querySelector('${selector}')?.innerText.replace(/\\s+/g,' ').trim()??null`)
+  /** Nothing beside the Send button is cut or runs out of the card. */
+  const fits = (selector) => js(`(()=>{const i=document.querySelector('${selector}').closest('.item').getBoundingClientRect();return[...document.querySelectorAll('${selector}, ${selector} *')].every(e=>{const r=e.getBoundingClientRect();return!r.width||r.left>=i.left&&r.right<=i.right})})()`)
+  if (part('parts')) {
+    for (const width of [320, 400, 700]) {
+      await show(width, 'dark', null)
+      check(`${width}px: nothing is answered at first, whatever is recommended`, (await text(`${MANY} .ask-count`)) === '0 of 3 answered' && (await js(`document.querySelector('${MANY} [data-f="send"]').disabled`)), await text(`${MANY} .ask-count`))
+      await click(`${MANY} [data-option="1.0"]`)
+      check(`${width}px: 1 of 3, beside Send`, (await text(`${MANY} .ask-count`)) === '1 of 3 answered' && (await js(`(()=>{const[a,b]=['[data-f="send"]','.ask-count'].map(s=>document.querySelector('${MANY} '+s).getBoundingClientRect());return b.left>a.right&&b.top<a.bottom&&b.bottom>a.top})()`)) && (await fits(`${MANY} .ask`)))
+      await click(`${MANY} [data-f="send"]`)
+      check(`${width}px: it counts down`, (await phase(MANY)) === 'pending' && (await text(`${MANY} .ask-sending`)).includes('“Today”') && (await fits(`${MANY} .ask`)))
+      await wait(3300)
+      check(`${width}px: the answer sent is shown, the others stay open`, (await sent()) === 1 && (await phase(MANY)) === 'open' && (await text(`${MANY} .ask-group:nth-of-type(3)`)) === 'When do they go out? You answered: Today' && (await js(`document.querySelectorAll('${MANY} [data-option]').length`)) === 4 && (await text(`${MANY} .ask-count`)) === '1 of 3 answered' && (await fits(`${MANY} .ask`)), [await phase(MANY), await js(`[...document.querySelectorAll('${MANY} .ask-group')].map(e=>e.innerText)`)])
+      if (width === 400) {
+        await shoot('parts-400-dark.png', MANY)
+        await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 2, mobile: false })
+      } else if (folder) await shoot(`parts-${width}-dark.png`, MANY)
+    }
+    await cdp('Page.reload')
+    await drawn()
+    check('after the panel opens again, the sent one is still shown', (await text(`${MANY} .ask-count`)) === '1 of 3 answered' && (await js(`document.querySelectorAll('${MANY} [data-option]').length`)) === 4)
+    await click(`${MANY} [data-option="0.1"]`)
+    await click(`${MANY} [data-option="2.1"]`)
+    await click(`${MANY} [data-f="send"]`)
+    await wait(3300)
+    check('the rest goes out without the first', (await phase(MANY)) === 'sent' && (await js('JSON.stringify(window.answered.map(a=>[a.picks.map(p=>p.options.length),a.before]))')) === '[[[1,0,1],[1]]]' && (await text(`${MANY} .ask-status`)) === 'All 3 answers were sent.', [await phase(MANY), await js('JSON.stringify(window.answered)'), await text(`${MANY} .ask-status`)])
+    check('one question has no count', (await js(`document.querySelector('${ONE} .ask-count')`)) === null)
+  }
+
+  if (part('since')) {
+    const FOLD = (n) => `[data-key$="#${n}"].asked`
+    const itemState = (n) => js(`(()=>{const f=document.querySelector('${FOLD(12)}'.replace('12','${n}'));const i=f?.closest('.item');return i&&[i.dataset.s,i.querySelector('.state').textContent,f.querySelector('.asked-why').textContent,!!i.querySelector('.ask')].join('|')})()`)
+    const count = (s) => js(`Number(document.querySelector('.chip[data-s="${s}"] .n').textContent)`)
+    for (const theme of ['light', 'dark']) {
+      for (const width of [320, 400, 700]) {
+        await show(width, theme, null)
+        const [working, needs] = [await count('working'), await count('needs-you')]
+        await js(`window.messages={10:'replying',20:'over'}`)
+        await wait(3500)
+        check(`${width}px ${theme}: while the chat replies the item is Working`, (await itemState(7)) === 'working|Working|New message in the chat|false', await itemState(7))
+        check(`${width}px ${theme}: afterwards it needs you, folded`, (await itemState(12)) === 'needs-you|Needs you|Asked before the last message|false', await itemState(12))
+        check(`${width}px ${theme}: the filters count the first as Working`, (await count('working')) === working + 1 && (await count('needs-you')) === needs - 1, [working, needs, await count('working'), await count('needs-you')])
+        const line = await js(`[7,12].map(n=>{const f=document.querySelector('.asked[data-key$="#'+n+'"]'),q=f.querySelector('.asked-q');return{high:q.offsetHeight,cut:q.scrollWidth>q.clientWidth,dots:getComputedStyle(q).textOverflow,title:f.title}})`)
+        check(`${width}px ${theme}: the question is one line, cut where it is too long`, line.every((l) => l.high < 20 && l.dots === 'ellipsis' && l.title.includes('\n')) && (width > 400 || line[0].cut) && (await fits(FOLD(7))) && (await fits(FOLD(12))), line)
+        if (theme === 'dark' && width === 400) {
+          await shoot('since-400-dark.png', FOLD(7))
+          await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 2, mobile: false })
+        } else if (folder) await shoot(`since-${width}-${theme}.png`)
+        await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 2, mobile: false })
+      }
+    }
+    await show(400, 'dark', null)
+    await js(`window.messages={10:'over',20:'over'}`)
+    await wait(3500)
+    await js(`document.querySelector('${FOLD(7)}').focus()`)
+    await key('Enter', 'Enter')
+    await wait(500)
+    check('a press shows the question with its buttons, and keeps the focus', (await itemState(7)).endsWith('true') && (await js(`document.querySelectorAll('${ONE} [data-option]').length`)) === 3 && (await js(`document.activeElement===document.querySelector('${FOLD(7)}')&&document.activeElement.getAttribute('aria-expanded')==='true'`)), await itemState(7))
+    await wait(3500)
+    check('and it stays open through refreshes', (await itemState(7)).endsWith('true'))
+    await click(`${ONE} [data-option="0.1"]`)
+    await wait(3400)
+    check('its buttons still work', (await sent()) === 1 && (await phase(ONE)) === 'sent')
+    check('and the card shows the answer', (await text(`${ONE} .ask-status`)).startsWith('You answered:'))
+    // Someone is typing when the message arrives.
+    await show(400, 'dark', null)
+    await click(`${ONE} [data-f="other0"]`)
+    await cdp('Input.insertText', { text: '明天再說' })
+    await mouse('mouseMoved', { x: 60, y: 20 })
+    const needs = await count('needs-you')
+    await js(`window.messages={10:'replying'}`)
+    await wait(3500)
+    check('no question folds under someone who types', (await js('document.activeElement.value')) === '明天再說' && (await js(`!document.querySelector('${FOLD(7)}')`)) && (await count('needs-you')) === needs)
+    await js('document.activeElement.blur()')
+    await wait(3500)
+    check('nor while the words are there', (await js(`document.querySelector('${ONE} textarea')?.value`)) === '明天再說')
+    await js(`document.querySelector('${ONE} textarea').focus()`)
+    await key('Escape', 'Escape')
+    await js('document.activeElement.blur()')
+    await wait(3500)
+    check('it folds once they are gone', (await itemState(7)) === 'working|Working|New message in the chat|false', await itemState(7))
+    await show(400, 'dark', null)
+    await click(`${ONE} [data-option="0.0"]`)
+    await js(`window.messages={10:'replying'}`)
+    await mouse('mouseMoved', { x: 60, y: 20 })
+    await wait(3600)
+    check('nor under a countdown, which goes out', (await sent()) === 1 && (await phase(ONE)) === 'sent')
   }
 
   // Messages: the worker with a long conversation, and chats.
