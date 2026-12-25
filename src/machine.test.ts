@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { createComputer } from './computer'
-import { cpuFigure, cpuTimes, levelOf, lineParts, machineCpu, memoryFigure, SPAN_MS } from './machine'
+import { cpuFigure, cpuTimes, gpuFigure, levelOf, lineParts, machineCpu, memoryFigure, SPAN_MS, temperature } from './machine'
 import type { Memory } from './memory'
 import type { Machine, MachineSample } from './protocol'
 
@@ -228,6 +228,18 @@ test('levels, from the limits as shown', () => {
   const cpu = (n: number) => levelOf(n, 'cpu')
   assert.deepEqual([0, 69.4, 69.5, 84.4, 85, 94, 95, 100].map(cpu), ['ok', 'ok', 'busy', 'busy', 'strained', 'strained', 'critical', 'critical'])
   assert.deepEqual([74, 75, 87, 88, 94, 95].map((n) => levelOf(n, 'used')), ['ok', 'busy', 'busy', 'strained', 'strained', 'critical'])
+})
+
+test('GPU and temperature figures: only what is known, colored like the others', () => {
+  const gpu = { percent: 8, used: 0.7 * GB, total: null, temp: 45, shared: true }
+  const now = (part: object | null) => ({ ...machine([{ at: 1, cpu: 1, used: 1 }]), graphics: { cpuTemp: null, gpu: part && { ...gpu, ...part } } })
+  const figure = gpuFigure(now({}))!
+  assert.deepEqual([figure.text, figure.level, figure.size, figure.more.length], ['8%', 'ok', '0.7 GB', 1])
+  assert.deepEqual(gpuFigure(now({ percent: 97, used: 6.2 * GB, total: 23.99 * GB, shared: false })), { text: '97%', level: 'critical', size: '6.2 / 24 GB', more: [] })
+  assert.deepEqual(gpuFigure(now({ percent: null, used: null })), { text: '', level: null, size: '', more: [] })
+  assert.deepEqual([gpuFigure(now(null)), gpuFigure(null), gpuFigure(machine([{ at: 1, cpu: 1, used: 1 }]))], [null, null, null])
+  assert.deepEqual([79, 80, 90, 100].map((c) => temperature(c)!.level), ['ok', 'busy', 'strained', 'critical'])
+  assert.deepEqual([temperature(51), temperature(null), temperature(undefined)], [{ text: '51 °C', level: 'ok' }, null, null])
 })
 
 test('cores, and memory in GB', () => {

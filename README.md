@@ -12,20 +12,31 @@ status rules and its way of reading Orca. How items and their worker links are r
 answered on the card, and how an agent's messages are shown, follow [Fleet Flow](https://github.com/ClayGao/orca-fleet-flow) by ClayGao (MIT).
 The computer's CPU figure and the small charts are from
 [Agent Monitor Mimamori](https://github.com/0xskars/agent-monitor-mimamori) by 0xskars (MIT);
-their levels, colors and look, and how a Mac's memory is counted, are from
-[Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor) by mswdev (MIT). See [LICENSE](LICENSE).
+their levels, colors and look, how a Mac's memory is counted, how the GPU is read, and the temperature script are from
+[Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor) by mswdev (MIT), whose temperature sensor keys come from
+[Stats](https://github.com/exelban/stats) by Serhiy Mytrovtsiy (MIT). See [LICENSE](LICENSE).
 
 ## What it shows
 
-- **This computer's CPU and memory** at the top, with the last 15 minutes as a line; a gap means nothing was read.
-  Colors give the level, and the tooltip names it: OK, Busy (CPU from 70%, memory from 75%), Strained (85%, 88%)
-  and Critical (95%). On a Mac, memory is counted as Activity Monitor does, and its level follows the kernel's memory
+- **This computer's CPU, memory and GPU** at the top, with the last 15 minutes as a line; a gap means nothing was read.
+  Colors give the level, and the tooltip names it: OK, Busy (CPU and GPU from 70%, memory from 75%), Strained
+  (85%, 88%) and Critical (95%). On a Mac, memory is counted as Activity Monitor does, and its level follows the kernel's memory
   pressure: Strained on warning, Critical on critical, and Busy from 90% used.
+  The CPU card also has the CPU's temperature, and the GPU card the GPU's memory and temperature. A temperature is Busy
+  from 80 °C, Strained from 90 and Critical from 100. What a computer does not give is left out, down to the whole GPU
+  card. On a Mac, GPU memory is part of the computer's memory and is already in the Memory card.
+
+  | | CPU temperature | GPU use, memory and temperature |
+  |---|---|---|
+  | Mac | chips M1 to M6, A18 Pro and Intel | yes; temperature for the same chips |
+  | Windows | no: its sensor needs administrator rights | NVIDIA, on a computer without a battery; the busiest GPU |
+  | Linux | no | no |
+
   The button at the end of the title line hides and shows them, and the choice is remembered. The lines are kept in
   memory only. Unlike the figures on the bot cards, these are the whole computer's.
-- **The same two figures in the status bar**, as in `CPU 19% · RAM 69%`: yellow when either is Busy or Strained, red
+- **CPU and memory in the status bar**, as in `CPU 19% · RAM 69%`: yellow when either is Busy or Strained, red
   when Critical, with the details in the tooltip. Pressing it, or the command "Bot Cards: Open", opens the panel.
-  Hiding the two cards hides it too.
+  Hiding the cards hides it too.
 
   ![Each level, made-up data](docs/levels-380-dark.png)
   ![The same in light](docs/levels-380-light.png)
@@ -109,12 +120,22 @@ only these `orca` commands (all with `--json`):
 ### In the background
 
 The plugin records this computer's CPU and memory every 10 s for as long as it is enabled, with the panel open or not,
-for the status bar item and so that the two charts are there when you open the panel. That is Node's `os` and, on a
+for the status bar item and so that the charts are there when you open the panel. That is Node's `os` and, on a
 Mac, two system programs: `/usr/bin/vm_stat`, and
 `/usr/sbin/sysctl -n hw.memsize vm.swapusage kern.memorystatus_vm_pressure_level`. The last 15 minutes are kept in
 memory only. Everything else above runs only while the panel is visible or when you press something.
 
-To stop it, hide the two cards with the button at the end of the title line. That hides the status bar item as well;
+About every 30 s it also reads the GPU and the temperatures, with these programs, always by their full path and with
+these arguments. CPU and memory never wait for them.
+
+| Program | For |
+|---|---|
+| `/usr/sbin/ioreg -r -d 1 -w 0 -c IOAccelerator` | a Mac's GPU use and memory |
+| `/usr/bin/osascript -l JavaScript -e <script> <keys>` | a Mac's temperatures: the fixed script in [src/mac-temperature.ts](src/mac-temperature.ts), which only reads sensors |
+| `C:\Windows\System32\nvidia-smi.exe --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits` (older drivers: `C:\Program Files\NVIDIA Corporation\NVSMI\`) | an NVIDIA GPU on Windows |
+| `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, printing `SystemInformation.PowerStatus.BatteryChargeStatus` | once, and only where `nvidia-smi.exe` is: with a battery the GPU is not asked, because that would wake a laptop's sleeping GPU |
+
+To stop all of this, hide the cards with the button at the end of the title line. That hides the status bar item as well;
 showing the cards brings all of it back. After Orca restarts, the item shows and the recording runs until a panel is
 opened and tells the worker that the cards are hidden.
 

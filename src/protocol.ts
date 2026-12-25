@@ -117,12 +117,18 @@ export type Pressure = 'normal' | 'warning' | 'critical'
 
 /**
  * One reading of the whole computer: `cpu` in percent of all cores, `used` memory in bytes; null when not read.
- * Only a Mac has `pressure` and `swap` (bytes used).
+ * Only a Mac has `pressure` and `swap` (bytes used). `gpu` in percent, where it was read.
  */
-export type MachineSample = { at: number; cpu: number | null; used: number | null; pressure?: Pressure; swap?: number }
+export type MachineSample = { at: number; cpu: number | null; used: number | null; pressure?: Pressure; swap?: number; gpu?: number }
+
+/** One GPU; null for what it does not say. Memory in bytes; `shared`: it is part of the computer's memory. */
+export type Gpu = { percent: number | null; used: number | null; total: number | null; temp: number | null; shared: boolean }
+
+/** Temperatures in °C. */
+export type Graphics = { cpuTemp: number | null; gpu: Gpu | null }
 
 /** The last 15 minutes, oldest first. `at`: the newest reading; `total`: all memory, in bytes. */
-export type Machine = { at: number; cores: number; total: number | null; samples: MachineSample[] }
+export type Machine = { at: number; cores: number; total: number | null; samples: MachineSample[]; graphics?: Graphics }
 
 export type AskQuestion = {
   prompt: string

@@ -183,6 +183,22 @@ button {
   gap: 6px;
   margin-top: 8px;
 }
+.gauge:nth-child(3) {
+  grid-column: 1 / -1;
+}
+@media (min-width: 680px) {
+  .gauges:has(.gauge:nth-child(3):not([hidden])) {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+  .gauge:nth-child(3) {
+    grid-column: auto;
+  }
+}
+.gauges .gauge[hidden],
+.gauge[data-plain] .gauge-now,
+.gauge[data-plain] svg {
+  display: none;
+}
 .gauge {
   display: flex;
   flex-direction: column;
@@ -199,10 +215,17 @@ button {
   color: var(--muted);
   white-space: nowrap;
 }
+.gauge-info {
+  white-space: pre;
+}
 .gauge-value {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 7px;
+  column-gap: 7px;
+}
+.gauge-temp:not([data-level='ok'], [data-level='']) {
+  color: var(--level);
 }
 .gauge-now {
   font-size: 16px;
@@ -227,7 +250,9 @@ button {
 .gauge svg {
   width: 100%;
   height: 28px;
-  margin-top: 3px;
+  margin-top: auto;
+  padding-top: 3px;
+  box-sizing: content-box;
   overflow: visible;
 }
 .gauge stop {

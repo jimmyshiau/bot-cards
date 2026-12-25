@@ -15,6 +15,12 @@ test('text, tone and tooltip', () => {
   assert.equal(statusItem(machine({})).tooltip, 'This computer\nCPU: 19%, OK, 10 cores\nMemory: 69%, OK, 16.5 / 24 GB')
 })
 
+test('GPU and temperatures change nothing in the status bar', () => {
+  const plain = machine({ pressure: 'normal', swap: 3.52 * GB })
+  const hot = { ...machine({ pressure: 'normal', swap: 3.52 * GB, gpu: 99 }), graphics: { cpuTemp: 104, gpu: { percent: 99, used: GB, total: GB, temp: 104, shared: false } } }
+  assert.deepEqual(statusItem(hot), statusItem(plain))
+})
+
 test('the tone follows the worse of the two levels', () => {
   const tone = (cpu: number | null, percent: number | null, pressure?: 'normal' | 'warning' | 'critical') =>
     statusItem(machine({ cpu, used: percent === null ? null : (percent / 100) * 24 * GB, pressure })).tone

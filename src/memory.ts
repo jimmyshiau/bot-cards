@@ -3,9 +3,9 @@
 // - Mac: as Activity Monitor counts it, with the kernel's own pressure level. The formula and its checks are from
 //   Fleet Monitor's mac-memory.ts by mswdev (MIT): anonymous, wired and compressor pages, and what no count covers.
 // - Elsewhere: total minus free from Node, which on Windows is what Task Manager calls in use.
-import { execFile } from 'node:child_process'
 import { freemem, totalmem } from 'node:os'
 import type { Pressure } from './protocol'
+import { runProgram } from './run'
 
 export type Memory = { used: number; total: number; pressure?: Pressure; swap?: number }
 
@@ -45,11 +45,7 @@ export type MemoryDeps = {
   os?: { totalmem: () => number; freemem: () => number }
 }
 
-const execute = (file: string, args: string[]): Promise<string> =>
-  new Promise((resolve, reject) => {
-    // The C locale, so numbers always have a point.
-    execFile(file, args, { timeout: TIMEOUT_MS, env: { LC_ALL: 'C' } }, (error, stdout) => (error ? reject(error) : resolve(String(stdout))))
-  })
+const execute = (file: string, args: string[]) => runProgram(file, args, { timeout: TIMEOUT_MS })
 
 export function createMemory({ platform = process.platform, exec = execute, os = { totalmem, freemem } }: MemoryDeps = {}): () => Promise<Memory | null> {
   let running: Promise<Memory | null> | null = null

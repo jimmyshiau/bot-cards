@@ -5,6 +5,7 @@ import { createAnswers } from './answers'
 import { botAvatar } from './avatars'
 import { orcaJson } from './cli'
 import { createComputer } from './computer'
+import { createGraphics } from './graphics'
 import { createMemory } from './memory'
 import { sessionIdOfPane, type RawWorkspace } from './model'
 import { openTarget } from './open'
@@ -29,7 +30,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     workspaces: async () => (await orca.host.call('workspace.list', {})).workspaces as RawWorkspace[]
   })
   const answers = createAnswers({ run: orcaJson, botOf: reader.botOfItem, chatOpen: reader.chatOpen })
-  const computer = createComputer({ memory: createMemory(), onRead: () => drawStatus() })
+  const computer = createComputer({ memory: createMemory(), graphics: createGraphics(), onRead: () => drawStatus() })
   stop = computer.stop
   let recording = false
 
@@ -37,7 +38,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   const drawStatus = () =>
     void orca.host.call('statusBar.update', { id: STATUS_ID, ...statusItem(computer.latest()), visible: recording }).catch(() => {})
 
-  /** The two cards, the status bar item and the recording go together. */
+  /** The cards at the top, the status bar item and the recording go together. */
   function record(on: boolean): void {
     if (on === recording) return
     recording = on
@@ -45,7 +46,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     else computer.stop()
     drawStatus()
   }
-  // Until a panel says that its two cards are hidden; nothing tells the worker before.
+  // Until a panel says that its cards are hidden; nothing tells the worker before.
   record(true)
   orca.commands.register(OPEN_COMMAND, () => openPanel(orcaJson, import.meta.url))
   let board: { at: number; value: Board } | undefined

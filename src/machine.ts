@@ -1,4 +1,4 @@
-// The whole computer's CPU and memory: the figures, 15 minutes of history, and the chart's line. Shared with
+// The whole computer's CPU, memory and GPU: the figures, 15 minutes of history, and the chart's line. Shared with
 // the panel, no node. `cpuTimes`, `machineCpu` and the line are from Agent Monitor Mimamori by 0xskars (MIT);
 // the levels and their limits from Fleet Monitor by mswdev (MIT).
 import type { Machine, MachineSample, Pressure } from './protocol'
@@ -13,11 +13,12 @@ export type Level = 'ok' | 'busy' | 'strained' | 'critical'
 export const LEVELS: readonly Level[] = ['ok', 'busy', 'strained', 'critical']
 export const LEVEL_WORD: Record<Level, string> = { ok: 'OK', busy: 'Busy', strained: 'Strained', critical: 'Critical' }
 /** The percent from which each level counts, in the order of LEVELS. */
-const LIMITS = { cpu: [0, 70, 85, 95], used: [0, 75, 88, 95] }
+const LIMITS = { cpu: [0, 70, 85, 95], used: [0, 75, 88, 95], gpu: [0, 70, 85, 95], temp: [0, 80, 90, 100] }
+export type Charted = 'cpu' | 'used' | 'gpu'
 /** A Mac fills its memory on purpose, so its kernel says when that is a problem; the percentage only says Busy. */
 const MAC_LIMITS = [0, 90]
 const PRESSURE_LEVEL: Record<Pressure, number> = { normal: 0, warning: 2, critical: 3 }
-const limitsOf = (value: 'cpu' | 'used', pressure?: Pressure) => (value === 'used' && pressure ? MAC_LIMITS : LIMITS[value])
+const limitsOf = (value: keyof typeof LIMITS, pressure?: Pressure) => (value === 'used' && pressure ? MAC_LIMITS : LIMITS[value])
 
 export type CpuTimes = { busy: number; total: number }
 
@@ -45,8 +46,8 @@ export function machineCpu(before: CpuTimes, after: CpuTimes): number | null {
 
 export const keepRecent = (samples: MachineSample[], now: number): MachineSample[] => samples.filter((s) => s.at > now - SPAN_MS)
 
-/** The level of a percentage as it is shown, so 69.6 is 70% and Busy. */
-export function levelOf(percent: number, value: 'cpu' | 'used', pressure?: Pressure): Level {
+/** The level of a percentage, or of °C, as it is shown, so 69.6 is 70% and Busy. */
+export function levelOf(percent: number, value: keyof typeof LIMITS, pressure?: Pressure): Level {
   const reached = limitsOf(value, pressure).filter((limit) => Math.round(percent) >= limit).length - 1
   return LEVELS[Math.max(0, reached, value === 'used' && pressure ? PRESSURE_LEVEL[pressure] : 0)]
 }
@@ -59,6 +60,9 @@ function newest(machine: Machine | null, value: 'cpu' | 'used'): MachineSample |
   const sample = machine?.samples.filter((s) => s[value] !== null).at(-1)
   return sample && machine!.at - sample.at < FRESH_MS ? sample : null
 }
+
+const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1)
+const gbOf = (used: number, total: number | null) => `${gb(used)}${total ? ` / ${gb(total).replace(/\.0$/, '')}` : ''} GB`
 
 const NO_FIGURE: Figure = { text: '–', level: null, size: '', more: [] }
 
@@ -73,13 +77,30 @@ export function memoryFigure(machine: Machine | null): Figure {
   const sample = newest(machine, 'used')
   if (!sample || !machine?.total) return NO_FIGURE
   const percent = (sample.used! / machine.total) * 100
-  const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1)
   return {
     text: `${Math.round(percent)}%`,
     level: levelOf(percent, 'used', sample.pressure),
-    size: `${gb(sample.used!)} / ${gb(machine.total).replace(/\.0$/, '')} GB`,
+    size: gbOf(sample.used!, machine.total),
     more: [...(sample.swap === undefined ? [] : [`Swap used: ${gb(sample.swap)} GB`]), ...(sample.pressure ? [`Memory pressure: ${sample.pressure}`] : [])]
   }
+}
+
+/** Null when the computer gives no GPU figure at all: then there is no GPU card. */
+export function gpuFigure(machine: Machine | null): Figure | null {
+  const gpu = machine?.graphics?.gpu
+  if (!gpu) return null
+  const { percent, used, total, shared } = gpu
+  return {
+    text: percent === null ? '' : `${Math.round(percent)}%`,
+    level: percent === null ? null : levelOf(percent, 'gpu'),
+    size: used === null ? '' : gbOf(used, total),
+    more: shared && used !== null ? ["GPU memory is part of this computer's memory and is already in the Memory card"] : []
+  }
+}
+
+/** Null when it is not known. */
+export function temperature(celsius: number | null | undefined): { text: string; level: Level } | null {
+  return typeof celsius === 'number' ? { text: `${Math.round(celsius)} °C`, level: levelOf(celsius, 'temp') } : null
 }
 
 type Paths = Record<Level, string>
@@ -89,7 +110,7 @@ type Point = { at: number; percent: number }
  * The last 15 minutes as SVG paths, 0 to 100 percent: the line and the area under it, one path per level, cut
  * where the line crosses a limit. Nothing is drawn across a gap. `dot` is the newest reading.
  */
-export function lineParts(machine: Machine, value: 'cpu' | 'used', width: number, height: number): { line: Paths; area: Paths; dot: string } {
+export function lineParts(machine: Machine, value: Charted, width: number, height: number): { line: Paths; area: Paths; dot: string } {
   const empty = (): Paths => ({ ok: '', busy: '', strained: '', critical: '' })
   const [line, area] = [empty(), empty()]
   const round = (n: number) => Math.round(n * 10) / 10
@@ -116,10 +137,10 @@ export function lineParts(machine: Machine, value: 'cpu' | 'used', width: number
     part = []
   }
   for (const sample of machine.samples) {
-    const raw = sample[value]
+    const raw = sample[value] ?? null
     if (raw === null || (last && sample.at - last.at > GAP_MS)) close()
     if (raw === null) continue
-    const point = { at: sample.at, percent: value === 'cpu' ? raw : machine.total ? (raw / machine.total) * 100 : 0 }
+    const point = { at: sample.at, percent: value !== 'used' ? raw : machine.total ? (raw / machine.total) * 100 : 0 }
     const from: Point | undefined = part[part.length - 1]
     if (from && sample.pressure !== pressure) {
       // The kernel's word changed somewhere since the last reading: all of that stretch takes the new one.

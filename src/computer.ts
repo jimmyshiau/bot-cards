@@ -3,7 +3,7 @@
 import { cpus } from 'node:os'
 import { FRESH_MS, cpuTimes, keepRecent, machineCpu, type CpuTimes } from './machine'
 import type { Memory } from './memory'
-import type { Machine } from './protocol'
+import type { Graphics, Machine } from './protocol'
 
 export const EVERY_MS = 10_000
 const FIRST_WAIT_MS = 1_000
@@ -17,6 +17,8 @@ function repeat(fn: () => void, ms: number): () => void {
 
 export type ComputerDeps = {
   memory: () => Promise<Memory | null>
+  /** Never waited for: `refresh` starts what is due, `latest` is what is known. */
+  graphics?: { refresh: () => void; latest: () => Graphics }
   cores?: () => readonly unknown[]
   now?: () => number
   wait?: (ms: number) => Promise<void>
@@ -27,6 +29,7 @@ export type ComputerDeps = {
 
 export function createComputer({
   memory: readMemory,
+  graphics,
   cores = cpus,
   now = Date.now,
   wait = (ms) => new Promise((done) => void setTimeout(done, ms)),
@@ -53,14 +56,18 @@ export function createComputer({
   }
 
   async function sample(): Promise<Machine> {
+    graphics?.refresh()
     const [cpu, memory] = await Promise.all([readCpu().catch(() => null), readMemory().catch(() => null)])
     const at = now()
     const { used = null, total = machine.total, ...mac } = memory ?? {}
+    const known = graphics?.latest()
+    const percent = known?.gpu?.percent ?? null
     machine = {
       at,
       cores: cores().length,
       total,
-      samples: keepRecent([...machine.samples, { at, cpu, used, ...mac }], at)
+      samples: keepRecent([...machine.samples, { at, cpu, used, ...mac, ...(percent === null ? {} : { gpu: percent }) }], at),
+      ...(known ? { graphics: known } : {})
     }
     onRead()
     return machine

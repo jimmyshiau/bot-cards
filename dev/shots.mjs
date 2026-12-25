@@ -129,7 +129,7 @@ async function shoot(name, selector) {
   await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false })
   await settle()
   const clip = selector
-    ? { ...(await js(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).closest('.card, #levels').getBoundingClientRect();return{x:0,y:r.y-8,width:innerWidth,height:r.height+16}})()`)), scale: 1 }
+    ? { ...(await js(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).closest('.card, #levels, #gauges').getBoundingClientRect();return{x:0,y:r.y-8,width:innerWidth,height:r.height+16}})()`)), scale: 1 }
     : undefined
   const { data } = await cdp('Page.captureScreenshot', { format: 'png', ...(clip ? { clip } : {}) })
   mkdirSync(out, { recursive: true })
@@ -176,33 +176,37 @@ try {
   const sent = () => js('window.answered.length')
   const phase = (card) => js(`document.querySelector('${card} .ask').dataset.phase`)
   if (part('machine')) {
-    const boxes = () => js(`[...document.querySelectorAll('.gauge')].map(e=>{const r=e.getBoundingClientRect();return{top:r.top,left:r.left,width:r.width,cut:[...e.children].some(c=>c.scrollWidth>c.clientWidth+1&&c.clientWidth)}})`)
+    const boxes = () => js(`[...document.querySelectorAll('.gauge')].map(e=>{const r=e.getBoundingClientRect();return{top:r.top,left:r.left,width:r.width,cut:[...e.querySelectorAll('span')].some(c=>{const q=c.getBoundingClientRect();return q.width&&(q.right>r.right-5||q.bottom>e.querySelector('svg').getBoundingClientRect().top+4)})}})`)
     const LEVEL_COLORS = { dark: ['#4ade80', '#facc15', '#fb923c', '#f87171'], light: ['#15803d', '#a16207', '#c2410c', '#b91c1c'] }
     const rgb = (hex) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`
     for (const theme of ['light', 'dark']) {
-      for (const width of [380, 400, 640]) {
+      for (const width of [320, 380, 400, 640, 700]) {
         await show(width, theme, null)
-        const [a, b] = await boxes()
-        check(`${width}px ${theme}: two cards side by side, of one width, nothing cut`, a.top === b.top && a.left < b.left && Math.abs(a.width - b.width) < 1 && !a.cut && !b.cut, [a, b])
+        const [a, b, c] = await boxes()
+        const row = width >= 700 ? c.top === a.top && c.left > b.left && Math.abs(c.width - a.width) < 1 : c.top > a.top && c.left === a.left && Math.abs(c.width - (b.left + b.width - a.left)) < 1
+        check(`${width}px ${theme}: CPU and Memory side by side, GPU ${width >= 700 ? 'beside' : 'below'} them, nothing cut`, a.top === b.top && a.left < b.left && Math.abs(a.width - b.width) < 1 && row && ![a, b, c].some((e) => e.cut), [a, b, c])
+        if (folder) await shoot(`gauges-${width}-${theme}.png`, '#gauges')
       }
       // The four levels under each other, drawn by the panel's own code.
       await show(380, theme, null)
       const seen = await js(`(async()=>{const{createGauges}=await import('/panel/machine.ts');const{sampleMachine}=await import('/dev/fixtures.ts');
         const g=document.getElementById('gauges');g.id='gauges-old';const box=document.createElement('div');box.id='levels';g.after(box);g.remove();
-        for(const v of [[12,14.4],[74,22.1],[88,19.7,'warning'],[97,23.2,'critical']]){const s=document.createElement('section');s.className='gauges';box.append(s);createGauges(s)(sampleMachine(Date.now(),...v))}
-        return [...box.querySelectorAll('.gauge')].map(e=>({name:e.getAttribute('aria-label'),now:getComputedStyle(e.querySelector('.gauge-now')).color,dot:getComputedStyle(e.querySelector('.gauge-dot')).stroke,chart:e.querySelector('svg').clientHeight,wide:e.clientWidth-e.querySelector('svg').clientWidth,lines:[...e.querySelectorAll('.gauge-line')].filter(p=>p.getAttribute('d')).map(p=>getComputedStyle(p).stroke)}))})()`)
+        for(const v of [[12,14.4],[74,22.1,'normal',{percent:76,temp:81},82],[88,19.7,'warning',{percent:89,temp:92},93],[97,23.2,'critical',{percent:98,temp:101},102]]){const s=document.createElement('section');s.className='gauges';box.append(s);createGauges(s)(sampleMachine(Date.now(),...v))}
+        return [...box.querySelectorAll('.gauge')].map(e=>({name:e.getAttribute('aria-label'),now:getComputedStyle(e.querySelector('.gauge-now')).color,temp:e.querySelector('.gauge-temp').textContent&&getComputedStyle(e.querySelector('.gauge-temp')).color,quiet:getComputedStyle(e.querySelector('.gauge-size')).color,dot:getComputedStyle(e.querySelector('.gauge-dot')).stroke,chart:e.querySelector('svg').clientHeight,wide:e.clientWidth-e.querySelector('svg').clientWidth,lines:[...e.querySelectorAll('.gauge-line')].filter(p=>p.getAttribute('d')).map(p=>getComputedStyle(p).stroke)}))})()`)
       const text = await js(`getComputedStyle(document.body).color`)
       const colors = LEVEL_COLORS[theme].map(rgb)
-      check(`${theme}: each level has its color, and the number only above OK`, seen.every((e, i) => e.dot === colors[i >> 1] && e.now === (i < 2 ? text : colors[i >> 1])), seen)
-      check(`${theme}: the name says the level`, seen.every((e, i) => e.name.includes(`, ${['OK', 'Busy', 'Strained', 'Critical'][i >> 1]}, `)), seen.map((e) => e.name))
-      check(`${theme}: on a Mac the name says swap and pressure`, seen[5].name.endsWith('Swap used: 2.1 GB. Memory pressure: warning'), seen[5].name)
-      check(`${theme}: a critical line keeps the colors it went through`, seen[6].lines.join() === colors.join(), seen[6].lines)
-      check(`${theme}: the chart is 28 px high and as wide as its card`, seen.every((e) => e.chart === 28 && e.wide <= 16), seen)
+      const of = (i) => Math.floor(i / 3)
+      check(`${theme}: each level has its color, and the number only above OK`, seen.every((e, i) => e.dot === colors[of(i)] && e.now === (i < 3 ? text : colors[of(i)]) && (i % 3 === 1 ? e.temp === '' : e.temp === (i < 3 ? e.quiet : colors[of(i)]))), seen)
+      check(`${theme}: the name says the level`, seen.every((e, i) => e.name.includes(`, ${['OK', 'Busy', 'Strained', 'Critical'][of(i)]}, `)), seen.map((e) => e.name))
+      check(`${theme}: on a Mac the name says swap and pressure`, seen[7].name.endsWith('Swap used: 2.1 GB. Memory pressure: warning'), seen[7].name)
+      check(`${theme}: a critical line keeps the colors it went through`, seen[9].lines.join() === colors.join(), seen[9].lines)
+      check(`${theme}: the chart is 28 px high and as wide as its card`, seen.every((e) => e.chart === 31 && e.wide <= 16), seen)
       await shoot(`levels-380-${theme}.png`, '#levels')
     }
     await show(380, 'dark', null)
     const words = () => js(`document.getElementById('gauges').innerText.split(/\\s*\\n\\s*/).join('|')`)
-    check('CPU and memory of the computer', (await words()) === 'CPU|12%|10 cores|Memory|60%|14.4 / 24 GB', await words())
+    check('CPU, memory and GPU of the computer', (await words()) === 'CPU|12%|10 cores · 51 °C|Memory|60%|14.4 / 24 GB|GPU|8%|0.7 GB · 45 °C', await words())
+    check('the GPU card says that its memory is the computer’s', (await js(`document.querySelector('.gauge:last-child').title`)).includes("part of this computer's memory"))
     check('the line has a gap', await js(`document.querySelector('.gauge:last-child .gauge-line').getAttribute('d').split('M').length===3`))
     const button = () => js(`(()=>{const b=document.getElementById('gauges-toggle');return[b.title,b.getAttribute('aria-label'),b.getAttribute('aria-pressed'),document.getElementById('gauges').offsetHeight>0].join('|')})()`)
     const top = () => js(`document.getElementById('list').getBoundingClientRect().top`)
@@ -220,7 +224,34 @@ try {
     await js(`document.getElementById('gauges-toggle').click();window.busyNow=[91,22.1]`)
     check('showing them tells it too', (await js('window.shownSaid')) === true)
     await wait(10_500)
-    check('a new reading changes the level', await js(`[...document.querySelectorAll('.gauge')].map(e=>e.querySelector('.gauge-now').textContent+e.dataset.level).join()`) === '91%strained,92%busy', await words())
+    check('a new reading changes the level', await js(`[...document.querySelectorAll('.gauge')].map(e=>e.querySelector('.gauge-now').textContent+e.dataset.level).join()`) === '91%strained,92%busy,8%ok', await words())
+    // Computers that give less: only what is there, no dash and no empty place.
+    const drawn = (...args) =>
+      js(`(async()=>{const{createGauges}=await import('/panel/machine.ts');const{sampleMachine}=await import('/dev/fixtures.ts');
+        document.getElementById('sparse')?.remove();const s=document.createElement('section');s.className='gauges';s.id='sparse';document.querySelector('.top').append(s);
+        createGauges(s)(sampleMachine(Date.now(),12,14.4,'normal',...${JSON.stringify(args)}));
+        return s.innerText.split(/\\s*\\n\\s*/).join('|')+'|svg '+[...s.querySelectorAll('svg')].filter(e=>e.getBoundingClientRect().height).length})()`)
+    const rest = 'CPU|12%|10 cores|Memory|60%|14.4 / 24 GB'
+    const nvidia = { used: 6.2 * 1024 ** 3, total: 24 * 1024 ** 3, shared: false }
+    const sparse = [
+      [[null, null], `${rest}|svg 2`],
+      [[{ temp: null }, null], `${rest}|GPU|8%|0.7 GB|svg 3`],
+      [[{ used: null }, null], `${rest}|GPU|8%|45 °C|svg 3`],
+      [[{ percent: null }, null], `${rest}|GPU|0.7 GB · 45 °C|svg 2`],
+      [[{ percent: null, used: null }, null], `${rest}|GPU|45 °C|svg 2`],
+      [[nvidia, null], `${rest}|GPU|8%|6.2 / 24 GB · 45 °C|svg 3`]
+    ]
+    for (const [args, want] of sparse) {
+      const got = await drawn(...args)
+      check(`only what is read: ${want.slice(rest.length + 1)}`, got === want, got)
+    }
+    check('an NVIDIA card has memory of its own', !(await js(`document.querySelector('#sparse .gauge:last-child').title`)).includes('part of'))
+    for (const width of [320, 700]) {
+      await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 2, mobile: false })
+      await drawn({ ...nvidia, percent: 100, temp: 100, used: 23.9 * 1024 ** 3 }, 100)
+      const fits = await js(`[...document.querySelectorAll('#sparse .gauge')].every(e=>{const r=e.getBoundingClientRect();return[...e.querySelectorAll('span')].every(c=>c.getBoundingClientRect().right<=r.right-5)&&e.querySelector('.gauge-value').getBoundingClientRect().bottom<=e.querySelector('svg').getBoundingClientRect().top+1})`)
+      check(`${width}px: the longest figures are not cut`, fits)
+    }
   }
 
   if (part('usage')) {
