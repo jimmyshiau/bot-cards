@@ -3,7 +3,7 @@ import type { Board, ChatCard, Status } from './protocol'
 import { initials, mergePrefs, summary, timeAgo, toggleFilter, toggleFold, visibleBots } from './view'
 
 const chat = (id: string, status: Status): ChatCard => ({
-  id, title: id, status, why: '', at: null, preview: null, items: [], workers: [], finished: 0, open: null
+  id, title: id, status, why: '', at: null, preview: null, items: [], workers: [], finished: 0, open: null, talk: { session: null, busy: false, rev: '' }
 })
 const board: Board = {
   at: 0,

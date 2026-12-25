@@ -20,6 +20,22 @@ export type OpenRequest =
 
 export type OpenResult = { ok: true } | { ok: false; error: string }
 
+/** Whose messages a card can show, and when to read them again. */
+export type TalkInfo = {
+  /** The agent's session id; null when Orca does not say. */
+  session: string | null
+  /** It is working now. */
+  busy: boolean
+  /** Changes when its status does. */
+  rev: string
+}
+
+/** `who` is empty for the agent's own words. */
+export type TalkEntry = { who: string; text: string } | { tool: string; running: boolean }
+
+/** An agent's newest messages, oldest first. `older`: there are more before these. */
+export type TalkView = { entries: TalkEntry[]; older: boolean }
+
 /** One supervised worker: a card inside an item, or right under the chat that started it. */
 export type WorkerCard = {
   /** Its Dispatch id. */
@@ -31,6 +47,7 @@ export type WorkerCard = {
   word: string
   at: number | null
   open: OpenRequest | null
+  talk: TalkInfo
 }
 
 /** One open work item. */
@@ -67,6 +84,7 @@ export type ChatCard = {
   workers: WorkerCard[]
   finished: number
   open: OpenRequest | null
+  talk: TalkInfo
 }
 
 export type BotCard = {

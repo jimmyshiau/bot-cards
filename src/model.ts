@@ -7,6 +7,7 @@ import {
   type ItemCard,
   type OpenRequest,
   type Status,
+  type TalkInfo,
   type WorkerCard
 } from './protocol'
 
@@ -215,6 +216,12 @@ function agentOfWorker(ctx: Ctx, w: RawWorker): RawAgent | undefined {
   )
 }
 
+const talkOf = (session: string | null | undefined, agent: RawAgent | undefined): TalkInfo => ({
+  session: session ?? null,
+  busy: agent?.state === 'working',
+  rev: `${agent?.state ?? ''} ${agent?.updatedAt ?? ''}`
+})
+
 /** One status for a session on its own, without its items and workers. */
 function ownStatus(ctx: Ctx, id: string, agent: RawAgent | undefined, at: number | null): { status: Status; why: string } {
   const { now, outcomes } = ctx.inputs
@@ -240,7 +247,8 @@ function viewWorker(ctx: Ctx, w: RawWorker, current: boolean): WorkerView {
     status,
     word,
     at,
-    open: openWorkspace(ws)
+    open: openWorkspace(ws),
+    talk: talkOf(w.assigneeSessionId ?? sessionIdOfPane(w.assigneePaneKey) ?? found?.orcaSessionId, found)
   })
   const at = maxTime(agent?.updatedAt) ?? w.startedAt ?? null
   // The agent's own state first: a person can go on with a worker after its task was reported done.
@@ -300,7 +308,8 @@ function placeUnlisted(into: Placed, link: RawItemLink): void {
     status: working ? 'working' : 'idle',
     word: working ? 'Working' : 'Idle',
     at: null,
-    open: null
+    open: null,
+    talk: talkOf(null, undefined)
   })
   if (working) into.live = true
 }
@@ -487,7 +496,8 @@ export function buildBoard(inputs: BoardInputs): Board {
         items,
         workers,
         finished: placed.finished,
-        open
+        open,
+        talk: talkOf(open && chat.id, agent)
       })
     }
     cards.sort(newest)

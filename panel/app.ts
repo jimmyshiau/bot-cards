@@ -1,7 +1,9 @@
 // Bot Cards panel: draws the worker's board, keeps it live, and handles filters, folding, clicks
 // and answers.
 import { createAskCard, moved, type AskCard } from './ask'
+import { createTalkBox, type TalkBox } from './talk'
 import { createReply, type Memory } from '../src/reply'
+import { dueToRead, type TalkRead } from '../src/talk'
 import { STATUSES } from '../src/protocol'
 import type {
   AnswerRequest,
@@ -15,6 +17,8 @@ import type {
   OpenRequest,
   OpenResult,
   Status,
+  TalkInfo,
+  TalkView,
   WorkerCard
 } from '../src/protocol'
 import {
@@ -136,9 +140,11 @@ function draw(el: HTMLElement, html: string): void {
   drawn.set(el, html)
   const active = el.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null
   const key = active?.dataset.key
+  const putBack = el === list ? keepTalks() : null
   el.innerHTML = html
   if (el === list) {
     placeAsks()
+    putBack!()
     moved()
     // A question card is the same element before and after, text box and all.
     if (active?.isConnected) active.focus({ preventScroll: true })
@@ -162,7 +168,7 @@ function render(own = false): void {
     draw(list, '<p class="empty">Reading Orca…</p>')
     return
   }
-  if (!own && busyWithQuestion()) return
+  if (!own && (busyWithQuestion() || selectingInTalk)) return updateTalks(board)
   targets = new Map()
   const bots = visibleBots(board, prefs)
   const chatCount = board.bots.reduce((n, b) => n + b.chats.length, 0)
@@ -172,6 +178,7 @@ function render(own = false): void {
       (bots.map(({ bot, chats }) => botCard(bot, chats)).join('') || '<p class="empty">No bots match.</p>')
   )
   updateAsks(board)
+  updateTalks(board)
 }
 
 function showErrors(errors: string[]): void {
@@ -247,14 +254,14 @@ function chatLine(chat: ChatCard): string {
     tip(chat.title, chat.why, chat.at),
     `${dot(chat.status)}<span class="body"><span class="line1"><span class="ttl">${esc(chat.title)}</span>` +
       `${state(chat.status, STATUS_LABEL[chat.status])}${when(chat.at)}</span>` +
-      `${chat.preview ? `<span class="preview">${esc(chat.preview)}</span>` : ''}</span>`
+      `${chat.preview && !talks.has(`chat:${chat.id}`) ? `<span class="preview">${esc(chat.preview)}</span>` : ''}</span>`
   )
 }
 
 function chatBlock(chat: ChatCard): string {
   const inside =
     chat.items.map((i) => itemCard(i, chat)).join('') + chat.workers.map(workerCard).join('') + finished(chat.finished)
-  return `<div class="chat"><div class="chat-line">${chatLine(chat)}${chatButton(`chat-open:${chat.id}`, chat.open)}</div>${inside ? `<div class="nest">${inside}</div>` : ''}</div>`
+  return `<div class="chat"><div class="chat-line">${talkButton(`chat:${chat.id}`, chat.title)}${chatLine(chat)}${chatButton(`chat-open:${chat.id}`, chat.open)}</div>${talkSlot(`chat:${chat.id}`)}${inside ? `<div class="nest">${inside}</div>` : ''}</div>`
 }
 
 /** The speech bubble: opens the chat. */
@@ -285,15 +292,24 @@ function itemCard(item: ItemCard, chat: ChatCard): string {
   )
 }
 
+/** The arrow that opens and closes an agent's messages, and nothing else. */
+function talkButton(key: string, name: string): string {
+  const open = talks.has(key)
+  return `<button class="talk-arrow" data-key="talk:${esc(key)}" data-act="talk" data-talk-of="${esc(key)}" aria-expanded="${open}" aria-label="${esc(`Messages of ${name}`)}" title="${open ? 'Hide' : 'Show'} messages"><span class="chev${open ? ' open' : ''}" aria-hidden="true">▶</span></button>`
+}
+const talkSlot = (key: string) => (talks.has(key) ? `<div class="talk-slot" data-talk="${esc(key)}"></div>` : '')
+
 function workerCard(w: WorkerCard): string {
-  return opener(
-    `worker:${w.id}`,
+  const key = `worker:${w.id}`
+  const main = opener(
+    key,
     w.open,
-    'worker',
+    'worker-main',
     tip(w.title, w.word, w.at),
     `<span class="line1">${dot(w.status)}<span class="ws">${esc(w.workspace ?? 'Worker')}</span>${state(w.status, w.word)}${when(w.at)}</span>` +
       `<span class="worker-title">${esc(w.title)}</span>`
   )
+  return `<div class="worker"><div class="worker-line">${talkButton(key, w.title)}${main}</div>${talkSlot(key)}</div>`
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -419,6 +435,76 @@ window.addEventListener('pagehide', undoAll)
 window.addEventListener('resize', () => asks.forEach(({ card }) => card.fit()))
 
 // ------------------------------------------------------------------------------------------------
+// Messages. Each opened conversation keeps one element until it is closed. Which are open is not stored.
+
+type TalkEntry = TalkRead & { box: TalkBox }
+const talks = new Map<string, TalkEntry>()
+/** Text in a conversation is being selected with the pointer; a redraw now would end that. */
+let selectingInTalk = false
+
+function toggleTalk(key: string, label: string): void {
+  const entry = talks.get(key)
+  if (entry) {
+    entry.box.close()
+    talks.delete(key)
+  } else talks.set(key, { box: createTalkBox(label), reading: false, readAt: 0, rev: '' })
+  render(true)
+}
+
+/** Call before the list is redrawn; the result puts every conversation back, with its place and selection. */
+function keepTalks(): () => void {
+  for (const { box } of talks.values()) box.leave()
+  const s = getSelection()
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = s ?? {}
+  const chosen = !!s && !s.isCollapsed && [...talks.values()].some(({ box }) => box.el.contains(anchorNode!) && box.el.contains(focusNode!))
+  return () => {
+    for (const slot of list.querySelectorAll<HTMLElement>('[data-talk]')) {
+      const box = talks.get(slot.dataset.talk!)?.box
+      if (!box) continue
+      slot.append(box.el)
+      box.back()
+    }
+    if (chosen) s!.setBaseAndExtent(anchorNode!, anchorOffset!, focusNode!, focusOffset!)
+  }
+}
+
+function updateTalks(b: Board): void {
+  if (!talks.size) return
+  const infos = new Map<string, TalkInfo>()
+  for (const chat of b.bots.flatMap((bot) => bot.chats)) {
+    infos.set(`chat:${chat.id}`, chat.talk)
+    for (const w of [...chat.workers, ...chat.items.flatMap((i) => i.workers)]) infos.set(`worker:${w.id}`, w.talk)
+  }
+  for (const [key, entry] of talks) {
+    const info = infos.get(key)
+    if (!info) {
+      if (entry.box.el.isConnected) continue
+      entry.box.close()
+      talks.delete(key)
+    } else if (!document.hidden && entry.box.el.isConnected) {
+      if (!info.session) entry.box.fail('These messages cannot be read here.')
+      else if (dueToRead(entry, info, Date.now())) void readTalk(entry, info)
+    }
+  }
+}
+
+async function readTalk(entry: TalkEntry, info: TalkInfo): Promise<void> {
+  entry.reading = true
+  entry.rev = info.rev
+  try {
+    entry.box.show((await orca.plugin.request('talk.get', { session: info.session }, { timeoutMs: 30_000 })) as TalkView)
+  } catch {
+    entry.box.fail('These messages could not be read.')
+  } finally {
+    entry.reading = false
+    entry.readAt = Date.now()
+  }
+}
+
+list.addEventListener('pointerdown', (e) => (selectingInTalk = !!(e.target as HTMLElement).closest('.talk')))
+for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, () => (selectingInTalk = false))
+
+// ------------------------------------------------------------------------------------------------
 // Actions. Everything clickable is a button, so Tab, Enter and Space work without any key handling.
 
 async function open(target: OpenRequest): Promise<void> {
@@ -436,6 +522,7 @@ list.addEventListener('click', (event) => {
   const key = el?.dataset.key
   if (!el || !key) return
   if (el.dataset.act === 'fold') savePrefs(toggleFold(prefs, key))
+  else if (el.dataset.act === 'talk') toggleTalk(el.dataset.talkOf!, el.getAttribute('aria-label')!)
   else if (targets.has(key)) void open(targets.get(key)!)
 })
 

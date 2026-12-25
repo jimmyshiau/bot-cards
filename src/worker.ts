@@ -6,8 +6,9 @@ import { botAvatar } from './avatars'
 import { orcaJson } from './cli'
 import { sessionIdOfPane, type RawWorkspace } from './model'
 import { openTarget } from './open'
-import type { AnswerRequest, Board, OpenRequest, OpenResult } from './protocol'
+import type { AnswerRequest, Board, OpenRequest, OpenResult, TalkView } from './protocol'
 import { createReader } from './reader'
+import { readTalk } from './talks'
 
 const BOARD_TTL = 1_000
 const PANEL_IDLE_MS = 60_000
@@ -19,6 +20,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
   const answers = createAnswers({ run: orcaJson, botOf: reader.botOfItem, chatOpen: reader.chatOpen })
   let board: { at: number; value: Board } | undefined
+  /** Kept when `board` is dropped: whose messages may be read, and their names. */
+  let shown: Board | null = null
   let inflight: Promise<Board> | null = null
   let panelSeenAt = 0
   let pushTimer: ReturnType<typeof setTimeout> | null = null
@@ -29,6 +32,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       .read()
       .then((value) => {
         board = { at: Date.now(), value }
+        shown = value
         return value
       })
       .finally(() => {
@@ -68,6 +72,8 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('ask.get', (input) => answers.get(input as any) as any)
   orca.panels.handle('ask.answer', (input) => answers.answer(input as any as AnswerRequest) as any)
+
+  orca.panels.handle('talk.get', (input): Promise<TalkView> => readTalk(String((input as any)?.session ?? ''), shown, orcaJson) as any)
 
   orca.panels.handle('open', async (input): Promise<OpenResult> => {
     const req = (input ?? {}) as OpenRequest

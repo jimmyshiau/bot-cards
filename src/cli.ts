@@ -48,6 +48,7 @@ const COMMANDS: ReadonlyArray<ReadonlyArray<string | RegExp>> = [
   ['bot', 'item', 'show', UUID],
   ['bot', 'item', 'show', UUID, '--after', /^e\d{1,15}$/],
   ['agent', 'list'],
+  ['agent', 'read', /^orca_session_id:[0-9a-f-]{36}$/, '--limit', '60'],
   ['orchestration', 'worker-list', '--limit', '100'],
   ['orchestration', 'worker-list', '--terminal-state', /^(active|retained|reclaimable)$/, '--limit', '100'],
   ['orchestration', 'dispatch-show', '--task', /^task_[\w-]{1,64}$/],

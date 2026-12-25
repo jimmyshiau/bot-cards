@@ -122,3 +122,26 @@ export const sampleAsks: Record<string, AskView> = {
     }
   }
 }
+
+const tool = (name: string, state = 'completed') => ({ kind: 'tool', name, state })
+const said = (role: string, text: string) => ({ kind: 'message', role, text })
+const FROM = 'orca_session_id:' + id(11)
+
+/** Made-up answers of `orca agent read`, by session id. `extra` messages were added since. */
+export function sampleTalk(session: string, extra = 0): unknown {
+  if (session !== id(51)) return { entries: [said('user', 'Fix the rounding.'), tool('Read'), said('assistant', 'Working on it.')], limited: false }
+  return {
+    limited: true,
+    entries: [
+      said('user', `──── From: 客服小幫手 (${FROM}) (dispatch) ────\nSubject: 幣別測試\n請逐一檢查日圓、台幣、美元與歐元。\n\n${'─'.repeat(60)}`),
+      said('assistant', '我先找出所有計算金額的地方。'),
+      tool('Grep'), tool('Read'), tool('Read'),
+      said('assistant', '找到兩個地方各自做了四捨五入：購物車小計與結帳總額。\n\n- **日圓**沒有小數，卻被當成兩位小數處理\n- **台幣**在小計時就先進位，總額因此多出一元\n- **美元與歐元**只有在使用折扣碼時才會差一分'),
+      said('user', '折扣碼也要一起測，<b>不要</b>改動現有的價格。'),
+      tool('Edit'), tool('Bash'), tool('Bash'), tool('Bash'),
+      said('assistant', '現在只在最後一步做一次四捨五入，小數位數由幣別決定，折扣碼的計算順序維持不變，所以現有的價格都不會改動。我用上個月的三百筆訂單重新計算過，結果全部一致：\n\n```ts\nconst digits = currency === \'JPY\' ? 0 : 2\nreturn Number(total.toFixed(digits)) // one place, one rounding step for all\n```\n\n接著補上 `rounding.test.ts` 的歐元測試。'),
+      ...Array.from({ length: extra }, (_, i) => said('assistant', `新增的訊息 ${i + 1}`)),
+      tool('Bash', 'running')
+    ]
+  }
+}

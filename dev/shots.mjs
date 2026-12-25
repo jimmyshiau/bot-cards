@@ -1,5 +1,5 @@
 // Draws the panel in a headless Chrome with made-up data, checks clicks and keys, and saves PNGs.
-//   node dev/shots.mjs [out-folder] [--only=panel|answers|messages|wide]      CHROME=<path to a Chrome or Chromium binary>
+//   node dev/shots.mjs [out-folder] [--only=panel|answer|answers|messages|messages2|wide]      CHROME=<path to a Chrome or Chromium binary>
 // Needs Node 22.13 or newer. Development only; Orca never loads this file.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -21,13 +21,14 @@ const THEMES = {
   light: { background: '#ffffff', foreground: '#0a0a0a', card: '#ffffff', 'muted-foreground': '#737373', accent: '#f5f5f5', border: '#e5e5e5', ring: '#a1a1a1', destructive: '#e40014' }
 }
 const stub = (theme) => `<style>:root{${Object.entries(THEMES[theme]).map(([k, v]) => `--orca-${k}:${v}`).join(';')}}</style>
-<script>document.documentElement.className='${theme}';window.opened=[];window.answered=[];window.beat=()=>{};
+<script>document.documentElement.className='${theme}';window.opened=[];window.answered=[];window.reads=[];window.more=0;window.failRead=false;window.beat=()=>{};
 const data=import('/dev/fixtures.ts');const start=Date.now();window.shift=0;
 window.orca={plugin:{on(){},async request(name,input){
   const m=await data;
   if(name==='board.get'){const b=m.sampleBoard(start);if(window.shift){b.bots.unshift({...b.bots[3],id:'new',name:'New bot'})}return b}
   if(name==='ask.get')return structuredClone(m.sampleAsks[input.uid]);
   if(name==='ask.answer'){window.answered.push(input);return{result:'sent',said:['(sent)']}}
+  if(name==='talk.get'){window.reads.push(input.session);if(window.failRead)throw new Error('down');return (await import('/src/talk.ts')).pickTalk(m.sampleTalk(input.session,window.more),()=>'客服小幫手')}
   if(name==='open'){window.opened.push(input);return{ok:true}}
   const hue=[...input.name].reduce((n,c)=>n+c.codePointAt(0)*7,0)%360;
   return{src:null,color:'hsl('+hue+' 35% 32%)'}}}}</script>`
@@ -138,92 +139,152 @@ try {
   await cdp('Page.enable')
   await cdp('Runtime.enable')
   if (part('panel')) {
-  await show(380, 'dark', null)
-  check('first open: three filters on', (await js(`[...document.querySelectorAll('.chip.on')].map(e=>e.dataset.s).join()`)) === 'working,needs-you,done')
-  await shoot('panel-380-dark.png')
+    await show(380, 'dark', null)
+    check('first open: three filters on', (await js(`[...document.querySelectorAll('.chip.on')].map(e=>e.dataset.s).join()`)) === 'working,needs-you,done')
+    await shoot('panel-380-dark.png')
 
-  await js(`document.querySelector('.card-head').focus()`)
-  const openRows = () => js(`document.querySelector('.card').querySelectorAll('.row').length`)
-  const before = await openRows()
-  await key('Enter', 'Enter')
-  check('Enter folds a card and keeps the focus', (await openRows()) === 0 && (await js(`document.activeElement.className`)) === 'card-head', before)
-  await cdp('Page.reload')
-  await settle()
-  check('the fold is remembered', (await openRows()) === 0)
-  await js(`document.querySelector('.card-head').focus()`)
-  await key(' ', 'Space')
-  check('Space opens it again', (await openRows()) === before)
-  for (const cls of ['.row', 'button.item-title', '.item .chat-open', 'button.worker']) await js(`document.querySelector('${cls}').click()`)
-  const opened = await js('window.opened.map(o=>o.kind)')
-  check('a chat, an item title and its bubble open a chat, a worker its workspace', opened.join() === 'bot-chat,bot-chat,bot-chat,workspace', opened)
-  check('no button sits inside another', (await js(`document.querySelectorAll('button button').length`)) === 0)
+    await js(`document.querySelector('.card-head').focus()`)
+    const openRows = () => js(`document.querySelector('.card').querySelectorAll('.row').length`)
+    const before = await openRows()
+    await key('Enter', 'Enter')
+    check('Enter folds a card and keeps the focus', (await openRows()) === 0 && (await js(`document.activeElement.className`)) === 'card-head', before)
+    await cdp('Page.reload')
+    await settle()
+    check('the fold is remembered', (await openRows()) === 0)
+    await js(`document.querySelector('.card-head').focus()`)
+    await key(' ', 'Space')
+    check('Space opens it again', (await openRows()) === before)
+    for (const cls of ['.row', 'button.item-title', '.item .chat-open', 'button.worker-main']) await js(`document.querySelector('${cls}').click()`)
+    const opened = await js('window.opened.map(o=>o.kind)')
+    check('a chat, an item title and its bubble open a chat, a worker its workspace', opened.join() === 'bot-chat,bot-chat,bot-chat,workspace', opened)
+    check('no button sits inside another', (await js(`document.querySelectorAll('button button').length`)) === 0)
 
   }
 
-  if (part('answers')) {
   // Answering. The second question card has one single-choice question; `.ask` alone is the first on screen.
   const ONE = '.item:has([data-ask$="e7"])'
   const MANY = '.item:has([data-ask$="e12"])'
-  await show(380, 'dark', null)
   const sent = () => js('window.answered.length')
   const phase = (card) => js(`document.querySelector('${card} .ask').dataset.phase`)
-  await click(`${ONE} .ask-q`)
-  await click(`${ONE} .item-head .line1`)
-  check('a press beside the buttons opens nothing', (await js('window.opened.length')) === 0)
-  const before2 = await js(`document.querySelector('${ONE} .ask').getBoundingClientRect().top`)
-  const cards = () => js(`document.querySelectorAll('.card').length`)
-  const cardsBefore = await cards()
-  await js('window.shift=1')
-  await wait(3500)
-  check('a refresh leaves a card you point at where it is', (await js(`document.querySelector('${ONE} .ask').getBoundingClientRect().top`)) === before2)
-  await mouse('mouseMoved', { x: 60, y: 20 })
-  await wait(3500)
-  check('and catches up afterwards', (await cards()) === cardsBefore + 1, await cards())
-  await click(`${ONE} [data-option="0.1"]`)
-  check('a press counts down first', (await phase(ONE)) === 'pending' && (await sent()) === 0, await phase(ONE))
-  await click(`${ONE} [data-f="undo"]`)
-  await wait(3300)
-  check('Undo sends nothing', (await sent()) === 0 && (await phase(ONE)) === 'open')
-  await click(`${ONE} [data-f="other0"]`)
-  const typed = (type, extra) => js(`document.activeElement.dispatchEvent(new KeyboardEvent('${type}',{key:'Enter',bubbles:true,cancelable:true,${extra}}))`)
-  await cdp('Input.insertText', { text: '明天再說' })
-  await typed('keydown', 'isComposing:true')
-  check('Enter while composing does not answer', (await phase(ONE)) === 'open')
-  await mouse('mouseMoved', { x: 60, y: 20 })
-  await js('window.shift=0')
-  await wait(3500)
-  check('typed words and the focus survive refreshes', (await js('document.activeElement.value')) === '明天再說')
-  await key('Escape', 'Escape')
-  check('Esc closes the box', (await js(`document.querySelector('${ONE} textarea')`)) === null)
-  await click(`${MANY} [data-option="0.0"]`)
-  await click(`${MANY} [data-option="0.1"]`)
-  check('Send waits for every question', await js(`document.querySelector('${MANY} [data-f="send"]').disabled`))
-  await click(`${MANY} [data-option="1.1"]`)
-  await click(`${MANY} [data-f="send"]`)
-  check('several questions count down too', (await phase(MANY)) === 'pending')
-  await js(`Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'));delete document.hidden`)
-  await wait(3300)
-  check('hiding the panel stops the countdown', (await sent()) === 0 && (await phase(MANY)) === 'open')
-  await click(`${ONE} [data-option="0.0"]`)
-  await wait(500)
-  await shoot('answer-380-dark.png', ONE)
-  await wait(3000)
-  check('the answer goes out once', (await sent()) === 1 && (await phase(ONE)) === 'sent', await sent())
-  await cdp('Page.reload')
-  await wait(800)
-  check('and is still shown after the panel opens again', (await phase(ONE)) === 'sent')
-  check('answering opened no chat', (await js('window.opened.length')) === 0)
+  if (part('answer')) {
+    await show(380, 'dark', null)
+    await click(`${ONE} .ask-q`)
+    await click(`${ONE} .item-head .line1`)
+    check('a press beside the buttons opens nothing', (await js('window.opened.length')) === 0)
+    const before2 = await js(`document.querySelector('${ONE} .ask').getBoundingClientRect().top`)
+    const cards = () => js(`document.querySelectorAll('.card').length`)
+    const cardsBefore = await cards()
+    await js('window.shift=1')
+    await wait(3500)
+    check('a refresh leaves a card you point at where it is', (await js(`document.querySelector('${ONE} .ask').getBoundingClientRect().top`)) === before2)
+    await mouse('mouseMoved', { x: 60, y: 20 })
+    await wait(3500)
+    check('and catches up afterwards', (await cards()) === cardsBefore + 1, await cards())
+    await click(`${ONE} [data-option="0.1"]`)
+    check('a press counts down first', (await phase(ONE)) === 'pending' && (await sent()) === 0, await phase(ONE))
+    await click(`${ONE} [data-f="undo"]`)
+    await wait(3300)
+    check('Undo sends nothing', (await sent()) === 0 && (await phase(ONE)) === 'open')
+    await click(`${ONE} [data-f="other0"]`)
+    const typed = (type, extra) => js(`document.activeElement.dispatchEvent(new KeyboardEvent('${type}',{key:'Enter',bubbles:true,cancelable:true,${extra}}))`)
+    await cdp('Input.insertText', { text: '明天再說' })
+    await typed('keydown', 'isComposing:true')
+    check('Enter while composing does not answer', (await phase(ONE)) === 'open')
+    await mouse('mouseMoved', { x: 60, y: 20 })
+    await js('window.shift=0')
+    await wait(3500)
+    check('typed words and the focus survive refreshes', (await js('document.activeElement.value')) === '明天再說')
+    await key('Escape', 'Escape')
+    check('Esc closes the box', (await js(`document.querySelector('${ONE} textarea')`)) === null)
+  }
+
+  if (part('answers')) {
+    await show(380, 'dark', null)
+    await click(`${MANY} [data-option="0.0"]`)
+    await click(`${MANY} [data-option="0.1"]`)
+    check('Send waits for every question', await js(`document.querySelector('${MANY} [data-f="send"]').disabled`))
+    await click(`${MANY} [data-option="1.1"]`)
+    await click(`${MANY} [data-f="send"]`)
+    check('several questions count down too', (await phase(MANY)) === 'pending')
+    await js(`Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'));delete document.hidden`)
+    await wait(3300)
+    check('hiding the panel stops the countdown', (await sent()) === 0 && (await phase(MANY)) === 'open')
+    await click(`${ONE} [data-option="0.0"]`)
+    await wait(500)
+    await shoot('answer-380-dark.png', ONE)
+    await wait(3000)
+    check('the answer goes out once', (await sent()) === 1 && (await phase(ONE)) === 'sent', await sent())
+    await cdp('Page.reload')
+    await wait(800)
+    check('and is still shown after the panel opens again', (await phase(ONE)) === 'sent')
+    check('answering opened no chat', (await js('window.opened.length')) === 0)
 
   }
 
+  // Messages: the worker with a long conversation, and chats.
+  const settled = () => wait(600)
+  const showArrows = async () => {
+    await show(380, 'dark', null)
+    await js(`window.arrow=(name)=>[...document.querySelectorAll('.talk-arrow')].find(e=>e.getAttribute('aria-label').startsWith('Messages of '+name));window.box=()=>document.querySelector('.worker .talk')`)
+  }
+  if (part('messages')) {
+    await showArrows()
+    check('every worker card and chat line has a closed arrow', await js(`document.querySelectorAll('.talk-arrow[aria-expanded=false]').length===document.querySelectorAll('.worker').length+document.querySelectorAll('.chat-line').length`))
+    await wait(3500)
+    check('closed cards read nothing', (await js('window.reads.length')) === 0)
+    await js(`arrow('逐一').focus()`)
+    await key('Enter', 'Enter')
+    await settled()
+    check('Enter opens the messages and keeps the focus', await js(`!!box()&&document.activeElement===arrow('逐一')&&arrow('逐一').getAttribute('aria-expanded')==='true'`))
+    check('only that card is read, once', (await js('window.reads.length')) === 1, await js('window.reads'))
+    check('it opens at the newest message, in a box of its own', await js(`box().offsetHeight<=260&&box().scrollHeight>box().clientHeight&&box().scrollTop+box().clientHeight>=box().scrollHeight-1`))
+    check('tool calls fold', await js(`[...box().querySelectorAll('.talk-tools')].map(e=>e.textContent).join('|')`) === 'Grep · Read ×2|Edit · Bash ×3|Bash …', await js(`[...box().querySelectorAll('.talk-tools')].map(e=>e.textContent)`))
+    check('markup is shown as text', await js(`box().textContent.includes('<b>不要</b>')&&!box().querySelector('b,a,img')`))
+    await shoot('messages-380-dark.png', '.worker .talk')
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 380, height: 900, deviceScaleFactor: 2, mobile: false })
+    await js('window.more=2')
+    await wait(7500)
+    check('new messages are followed', await js(`box().textContent.includes('新增的訊息 2')&&box().scrollTop+box().clientHeight>=box().scrollHeight-1`))
+    // Scrolled up, with text selected, through new messages and a redraw of the whole list.
+    await js(`box().scrollTop=40;window.was=box();window.r=[...box().querySelectorAll('.talk-text span')][1].firstChild;getSelection().setBaseAndExtent(r,1,r,6);window.chosen=String(getSelection());window.more=3;window.shift=1`)
+    await wait(7500)
+    check('a refresh keeps the box, its place and the selection', await js(`document.querySelectorAll('.card').length===5&&box()===was&&box().scrollTop===40&&String(getSelection())===chosen&&chosen.length===5`), await js(`[document.querySelectorAll('.card').length,box()===was,box().scrollTop,String(getSelection()),chosen]`))
+    await js(`getSelection().removeAllRanges()`)
+    await wait(300)
+    check('and shows what came meanwhile, without moving', await js(`box().textContent.includes('新增的訊息 3')&&box().scrollTop===40`))
+  }
+
+  if (part('messages2')) {
+    await showArrows()
+    await js(`arrow('逐一').click()`)
+    await settled()
+    await js('window.failRead=true')
+    await wait(7500)
+    check('a failed read says so and keeps the arrow', await js(`box().textContent.includes('could not be read')&&!!arrow('逐一')`))
+    await js(`window.failRead=false;arrow('逐一').click();window.reads=[]`)
+    await wait(4500)
+    check('closing stops the reading', (await js('window.reads.length')) === 0 && !(await js('!!box()')))
+    await js(`arrow('Old branches').click()`)
+    await js(`arrow('Home').click()`)
+    await settled()
+    check('an open chat hides its last reply', await js(`arrow('Home').closest('.chat').querySelector('.preview')===null&&document.querySelectorAll('.chat > .talk-slot .talk-text').length>0`))
+    check('the arrow opens no chat or workspace', (await js('window.opened.length')) === 0)
+    await js('window.reads=[]')
+    await wait(7500)
+    check('an idle chat is not read again', !(await js('window.reads')).includes('00000000-0000-4000-8000-000000000031'), await js('window.reads'))
+    await cdp('Page.reload')
+    await settled()
+    check('everything starts closed again', (await js(`document.querySelectorAll('.talk').length`)) === 0)
+  }
+
   if (part('wide')) {
-  await show(640, 'dark', { filters: [], folded: {} })
-  await shoot('panel-640-dark.png')
-  if (folder) {
-    await show(380, 'dark', { filters: [], folded: {} })
-    await shoot('all-380-dark.png')
-    await show(380, 'light', null)
-    await shoot('panel-380-light.png')
+    await show(640, 'dark', { filters: [], folded: {} })
+    await shoot('panel-640-dark.png')
+    if (folder) {
+      await show(380, 'dark', { filters: [], folded: {} })
+      await shoot('all-380-dark.png')
+      await show(380, 'light', null)
+      await shoot('panel-380-light.png')
   }
   }
   check('no errors in the page', problems.length === 0, problems)

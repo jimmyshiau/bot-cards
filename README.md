@@ -6,8 +6,8 @@ of each chat, and the workers on each item.
 ![Bot Cards at 380 px, made-up data](docs/panel-380-dark.png)
 
 Based on Mission Control 0.2.0 by Junior Sartori (MIT): its look, its
-status rules and its way of reading Orca. How items and their worker links are read, and how questions are
-answered on the card, follow [Fleet Flow](https://github.com/ClayGao/orca-fleet-flow) by ClayGao (MIT). See [LICENSE](LICENSE).
+status rules and its way of reading Orca. How items and their worker links are read, how questions are
+answered on the card, and how an agent's messages are shown, follow [Fleet Flow](https://github.com/ClayGao/orca-fleet-flow) by ClayGao (MIT). See [LICENSE](LICENSE).
 
 ## What it shows
 
@@ -26,6 +26,17 @@ Agents no bot started are not shown, nor is a worker whose bot cannot be found.
 
 Click a chat to open it, an item's title or its speech bubble to open its chat, a worker to open its
 workspace. A chat line has the same bubble while you point at it or focus it.
+
+## Messages
+
+The small arrow on a worker or a chat line opens that agent's newest messages inside the card, and closes them
+again. Every card starts closed. Runs of tool calls show as one line such as "Bash ×3", without what went in or
+came out. Messages are shown as text: HTML, images and links are not turned into anything.
+
+![A worker's messages, made-up data](docs/messages-380-dark.png)
+
+Only an open card is read, and only while the panel is visible: when it opens, when the agent's status changes, and
+every few seconds while the agent works. Nothing is stored.
 
 ## Answering a question
 
@@ -60,6 +71,7 @@ only these `orca` commands (all with `--json`):
 | `orchestration worker-list --terminal-state retained` and `reclaimable`, `--limit 100` | once a minute |
 | `orchestration dispatch-show --task <id>` | once per worker and state, at most 16 a refresh |
 | `orchestration task-list --run <id>` | when a worker on screen has no title yet |
+| `agent read <session> --limit 60` | reads an agent's messages: only for a card whose arrow you opened, as described above |
 | `bot list` | once a minute |
 | `bot chats --bot <name> --all` | per bot, every 30 s or when one of its chats changes state |
 | `bot item list --bot <name> --limit 100 [--cursor <c>]` | per bot, every 20 s or when one of its chats changes state |
