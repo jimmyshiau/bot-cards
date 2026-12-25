@@ -31,7 +31,8 @@ import {
   toggleFilter,
   toggleFold,
   visibleBots,
-  type Prefs
+  type Prefs,
+  type VisibleChat
 } from '../src/view'
 
 declare const orca: any
@@ -229,7 +230,7 @@ function cardHead(opts: {
     : `<div class="card-head">${inner}</div>`
 }
 
-function botCard(bot: BotCard, chats: ChatCard[]): string {
+function botCard(bot: BotCard, chats: VisibleChat[]): string {
   const key = `bot:${bot.id}`
   const head = cardHead({
     key,
@@ -245,20 +246,20 @@ function botCard(bot: BotCard, chats: ChatCard[]): string {
   return `<section class="card" data-s="${bot.status}">${head}${body}</section>`
 }
 
-/** A chat's title line and last reply. */
-function chatLine(chat: ChatCard): string {
+/** A chat's title line and last reply; a quiet one has only the line, in gray. */
+function chatLine(chat: VisibleChat): string {
   return opener(
     `chat:${chat.id}`,
     chat.open,
-    'row',
+    chat.quiet ? 'row quiet' : 'row',
     tip(chat.title, chat.why, chat.at),
     `${dot(chat.status)}<span class="body"><span class="line1"><span class="ttl">${esc(chat.title)}</span>` +
       `${state(chat.status, STATUS_LABEL[chat.status])}${when(chat.at)}</span>` +
-      `${chat.preview && !talks.has(`chat:${chat.id}`) ? `<span class="preview">${esc(chat.preview)}</span>` : ''}</span>`
+      `${chat.preview && !chat.quiet && !talks.has(`chat:${chat.id}`) ? `<span class="preview">${esc(chat.preview)}</span>` : ''}</span>`
   )
 }
 
-function chatBlock(chat: ChatCard): string {
+function chatBlock(chat: VisibleChat): string {
   const inside =
     chat.items.map((i) => itemCard(i, chat)).join('') + chat.workers.map(workerCard).join('') + finished(chat.finished)
   return `<div class="chat"><div class="chat-line">${talkButton(`chat:${chat.id}`, chat.title)}${chatLine(chat)}${chatButton(`chat-open:${chat.id}`, chat.open)}</div>${talkSlot(`chat:${chat.id}`)}${inside ? `<div class="nest">${inside}</div>` : ''}</div>`
@@ -282,7 +283,7 @@ function itemCard(item: ItemCard, chat: ChatCard): string {
   const note = item.ask
     ? `<div data-ask="${esc(askKey(item.ask))}"></div>`
     : item.note
-      ? `<p class="note">${esc(item.note)}</p>`
+      ? `<p class="note${item.status === 'waiting' ? ' wait' : ''}" title="${esc(item.note)}">${esc(item.note)}</p>`
       : ''
   const inside = item.workers.map(workerCard).join('') + finished(item.finished)
   return (

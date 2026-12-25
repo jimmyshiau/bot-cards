@@ -192,13 +192,14 @@ test('a closed chat stays while its worker runs, and goes when nothing is left',
   assert.equal(chatOf(old, 3), undefined)
 })
 
-test('waiting and planned items count as Idle and keep their own word', () => {
+test('waiting and planned items count as Waiting and keep their own word', () => {
   const b = build({
     itemsByBot: { Ada: [item(1, 'waiting', { waitFor: 'Sam looks at it at 10:00' }), item(2, 'planned')] }
   })
   const home = chatOf(b, 1)!
-  assert.deepEqual(home.items.map((i) => [i.status, i.word, i.note]), [['idle', 'Waiting', 'Sam looks at it at 10:00'], ['idle', 'Planned', null]])
-  assert.equal(home.status, 'idle')
+  assert.deepEqual(home.items.map((i) => [i.status, i.word, i.note]), [['waiting', 'Waiting', 'Sam looks at it at 10:00'], ['waiting', 'Planned', null]])
+  assert.equal(home.status, 'waiting')
+  assert.deepEqual([countStatuses(b).waiting, countStatuses(b).idle], [2, 2])
 })
 
 test('an item in progress is Working only with a live worker or a replying chat', () => {
@@ -225,6 +226,38 @@ test('only an open question can be answered on its card', () => {
   assert.deepEqual(chatOf(b, 1)!.items.map((i) => i.ask), [{ uid: 'uid-1', event: 'e9' }, null, null])
 })
 
+test('Waiting is weaker than Done and stronger than Idle, for a chat', () => {
+  const home = (at: number, extra: RawItem[] = []) =>
+    chatOf(build({ agents: [pane(1, 'Ada', { updatedAt: ago(at) })], chatsByBot: { Ada: [chat(1, { home: true })] }, itemsByBot: { Ada: [item(1, 'waiting'), ...extra] } }), 1)!.status
+  assert.equal(home(5), 'done')
+  assert.equal(home(50), 'waiting')
+  assert.equal(home(50, [item(2, 'in_progress')]), 'waiting')
+  assert.equal(home(5, [item(2, 'needs_you')]), 'needs-you')
+})
+
+test('every open item has a place: chat without a tab, closed chat, no chat, a chat nobody lists', () => {
+  const rows = [
+    item(1, 'waiting', { chatId: id(2) }),
+    item(2, 'planned', { chatId: id(3) }),
+    item(3, 'planned', { chatId: null }),
+    item(4, 'waiting', { chatId: id(99) }),
+    item(5, 'in_progress', { chatId: id(3) })
+  ]
+  const placed = (b: Board) => b.bots.flatMap((x) => x.chats).flatMap((c) => c.items.map((i) => [i.number, c.id])).sort()
+  const b = build({ agents: [], itemsByBot: { Ada: rows } })
+  assert.deepEqual(placed(b), [[1, id(2)], [2, id(3)], [3, id(1)], [4, id(1)], [5, id(3)]])
+  assert.equal(countStatuses(b).waiting, 4)
+  // A bot whose chats could not be read, or that has none.
+  const none = build({ agents: [], chatsByBot: {}, itemsByBot: { Ada: rows, Bo: [item(1, 'planned', { chatId: null })] } })
+  assert.equal(placed(none).length, 6)
+  assert.equal(countStatuses(none).waiting, 5)
+})
+
+test('what an item waits for is kept whole for the tooltip', () => {
+  const waitFor = 'Sam '.repeat(300).trim()
+  assert.equal(chatOf(build({ itemsByBot: { Ada: [item(1, 'waiting', { waitFor })] } }), 1)!.items[0].note, waitFor)
+})
+
 test('an item with no listed chat goes to Home, or still shows when there is none', () => {
   const b = build({ itemsByBot: { Ada: [item(1, 'planned', { chatId: null }), item(2, 'planned', { chatId: id(999) })] } })
   assert.equal(chatOf(b, 1)!.items.length, 2)
@@ -241,7 +274,7 @@ test('counts take bot chats once, never the cards inside or an agent of your own
       worker(2, { creatorSessionId: id(2), assigneeSessionId: id(51) })
     ]
   })
-  assert.deepEqual(countStatuses(b), { working: 1, 'needs-you': 1, done: 0, idle: 1, failed: 0 })
+  assert.deepEqual(countStatuses(b), { working: 1, 'needs-you': 1, done: 0, waiting: 0, idle: 1, failed: 0 })
   assert.equal(total(b), 3)
 })
 

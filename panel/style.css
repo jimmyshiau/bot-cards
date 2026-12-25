@@ -12,6 +12,7 @@
   --working: #3d9bff;
   --needs: #f5a524;
   --done: #2fbf71;
+  --waiting: #7f93b0;
   --idle: color-mix(in srgb, var(--muted) 70%, transparent);
   --failed: var(--orca-destructive, #ef4444);
 }
@@ -24,6 +25,7 @@ html.light {
   --working: #0a6fdc;
   --needs: #b86e00;
   --done: #11834a;
+  --waiting: #5a6f8e;
 }
 
 * {
@@ -133,6 +135,9 @@ button {
 .chip.on[data-s='done'] {
   border-color: var(--done);
 }
+.chip.on[data-s='waiting'] {
+  border-color: var(--waiting);
+}
 .chip.on[data-s='failed'] {
   border-color: var(--failed);
 }
@@ -201,6 +206,10 @@ main {
   border: 0;
   background: var(--done);
 }
+.dot[data-s='waiting'] {
+  border: 0;
+  background: var(--waiting);
+}
 .dot[data-s='failed'] {
   border: 0;
   background: var(--failed);
@@ -242,6 +251,9 @@ main {
 }
 .state[data-s='done'] {
   color: var(--done);
+}
+.state[data-s='waiting'] {
+  color: var(--waiting);
 }
 .state[data-s='failed'] {
   color: var(--failed);
@@ -360,6 +372,18 @@ button.row:hover {
   color: var(--muted);
 }
 
+/* Shown only for its waiting items */
+.row.quiet .ttl,
+.row.quiet .state {
+  color: var(--muted);
+}
+.row.quiet .dot {
+  background: transparent;
+  border: 1px solid var(--idle);
+  box-shadow: none;
+  animation: none;
+}
+
 /* Items and workers, one step in from what they belong to */
 .nest {
   display: flex;
@@ -424,6 +448,9 @@ button.item-title:hover {
   -webkit-line-clamp: 3;
   font-size: 11px;
   color: var(--muted);
+}
+.note.wait {
+  -webkit-line-clamp: 2;
 }
 .item > .nest {
   padding: 0 6px 6px;

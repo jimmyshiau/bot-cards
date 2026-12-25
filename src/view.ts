@@ -1,20 +1,25 @@
 // What the panel shows from a board and the person's choices. Pure, so filters and counts are testable.
-import { STATUSES, type AskQuestion, type Board, type BotCard, type ChatCard, type Pick, type Status } from './protocol'
+import { STATUSES, type AskQuestion, type Board, type BotCard, type ChatCard, type ItemCard, type Pick, type Status } from './protocol'
 
 export type Prefs = {
   /** Empty: every status. */
   filters: Status[]
+  /** The choices this version knows: 2 added Waiting. */
+  version: 2
   /** Folded cards by key (`bot:<id>`); every card starts open. */
   folded: Record<string, boolean>
 }
 
-export const FIRST_FILTERS: readonly Status[] = ['working', 'needs-you', 'done']
+export const FIRST_FILTERS: readonly Status[] = ['working', 'needs-you', 'done', 'waiting']
 
 export function mergePrefs(saved: unknown): Prefs {
   const s = (saved && typeof saved === 'object' ? saved : {}) as Partial<Prefs>
+  // Waiting is turned on once for a choice made before it existed. An empty one shows everything already.
+  const addWaiting = s.version !== 2 && !!s.filters?.length
   return {
+    version: 2,
     // A saved empty list is a choice (show everything); only a first open gets the defaults.
-    filters: Array.isArray(s.filters) ? STATUSES.filter((f) => s.filters!.includes(f)) : [...FIRST_FILTERS],
+    filters: Array.isArray(s.filters) ? STATUSES.filter((f) => s.filters!.includes(f) || (addWaiting && f === 'waiting')) : [...FIRST_FILTERS],
     folded: Object.fromEntries(Object.entries(s.folded ?? {}).filter(([, v]) => v === true))
   }
 }
@@ -33,16 +38,29 @@ export function passes(prefs: Prefs, status: Status): boolean {
   return prefs.filters.length === 0 || prefs.filters.includes(status)
 }
 
-/** Bot chats, once each; a nested item or worker never counts by itself. */
+const isWaiting = (item: ItemCard) => item.status === 'waiting'
+
+/** Bot chats, once each; Waiting counts the waiting and planned items themselves. */
 export function countStatuses(board: Board): Record<Status, number> {
-  const counts: Record<Status, number> = { working: 0, 'needs-you': 0, done: 0, idle: 0, failed: 0 }
-  for (const bot of board.bots) for (const chat of bot.chats) counts[chat.status]++
+  const counts: Record<Status, number> = { working: 0, 'needs-you': 0, done: 0, waiting: 0, idle: 0, failed: 0 }
+  const chats = board.bots.flatMap((bot) => bot.chats)
+  for (const chat of chats) if (chat.status !== 'waiting') counts[chat.status]++
+  counts.waiting = new Set(chats.flatMap((chat) => chat.items.filter(isWaiting)).map((item) => item.id)).size
   return counts
 }
 
-export function visibleBots(board: Board, prefs: Prefs): Array<{ bot: BotCard; chats: ChatCard[] }> {
+/** `quiet`: the chat shows only for its waiting items. */
+export type VisibleChat = ChatCard & { quiet: boolean }
+
+function visibleChat(prefs: Prefs, chat: ChatCard): VisibleChat[] {
+  if (passes(prefs, chat.status)) return [{ ...chat, quiet: chat.status === 'waiting' }]
+  if (!prefs.filters.includes('waiting') || !chat.items.some(isWaiting)) return []
+  return [{ ...chat, quiet: true, items: chat.items.filter(isWaiting), workers: [], finished: 0 }]
+}
+
+export function visibleBots(board: Board, prefs: Prefs): Array<{ bot: BotCard; chats: VisibleChat[] }> {
   return board.bots
-    .map((bot) => ({ bot, chats: bot.chats.filter((c) => passes(prefs, c.status)) }))
+    .map((bot) => ({ bot, chats: bot.chats.flatMap((c) => visibleChat(prefs, c)) }))
     .filter(({ chats }) => prefs.filters.length === 0 || chats.length > 0)
 }
 
@@ -50,6 +68,7 @@ export const STATUS_LABEL: Record<Status, string> = {
   working: 'Working',
   'needs-you': 'Needs you',
   done: 'Done',
+  waiting: 'Waiting',
   idle: 'Idle',
   failed: 'Failed'
 }

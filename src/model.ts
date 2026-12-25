@@ -362,8 +362,11 @@ function itemCard(item: RawItem, key: string, placed: Placed, chatReplying: bool
       ? 'needs-you'
       : item.status === 'in_progress' && (placed.live || chatReplying)
         ? 'working'
-        : 'idle'
-  const note = item.status === 'needs_you' ? item.question : item.status === 'waiting' ? item.waitFor : null
+        : item.status === 'waiting' || item.status === 'planned'
+          ? 'waiting'
+          : 'idle'
+  // What it waits for goes whole into the tooltip; the card cuts it.
+  const note = item.status === 'needs_you' ? clean(item.question, 400) : item.status === 'waiting' ? clean(item.waitFor, 4000) : null
   return {
     id: key,
     number: item.number,
@@ -371,7 +374,7 @@ function itemCard(item: RawItem, key: string, placed: Placed, chatReplying: bool
     status,
     word: ITEM_WORD[item.status] ?? clean(item.status.replace(/_/g, ' ')) ?? 'Open',
     at: item.lastActivityAt,
-    note: clean(note, 400),
+    note,
     ask: item.status === 'needs_you' && item.uid && item.questionEvent ? { uid: item.uid, event: item.questionEvent } : null,
     workers: placed.workers.sort(newest),
     finished: placed.finished,

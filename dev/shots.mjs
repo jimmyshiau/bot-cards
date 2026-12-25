@@ -140,7 +140,10 @@ try {
   await cdp('Runtime.enable')
   if (part('panel')) {
     await show(380, 'dark', null)
-    check('first open: three filters on', (await js(`[...document.querySelectorAll('.chip.on')].map(e=>e.dataset.s).join()`)) === 'working,needs-you,done')
+    check('first open: four filters on', (await js(`[...document.querySelectorAll('.chip.on')].map(e=>e.dataset.s).join()`)) === 'working,needs-you,done,waiting')
+    const chips = await js(`[...document.querySelectorAll('.chip')].map(e=>e.offsetTop)`)
+    check('six filters in two rows', chips.length === 6 && new Set(chips).size === 2, chips)
+    check('a chat shown only for its waiting items is quiet', await js(`(()=>{const c=[...document.querySelectorAll('.card')].find(e=>e.textContent.includes('Newsletter'));const n=c.querySelector('.note');return !!c.querySelector('.row.quiet')&&!c.querySelector('.preview')&&c.querySelectorAll('.item').length===2&&n.offsetHeight<=32&&n.title.endsWith('starts then.')})()`))
     await shoot('panel-380-dark.png')
 
     await js(`document.querySelector('.card-head').focus()`)
@@ -248,7 +251,7 @@ try {
     // Scrolled up, with text selected, through new messages and a redraw of the whole list.
     await js(`box().scrollTop=40;window.was=box();window.r=[...box().querySelectorAll('.talk-text span')][1].firstChild;getSelection().setBaseAndExtent(r,1,r,6);window.chosen=String(getSelection());window.more=3;window.shift=1`)
     await wait(7500)
-    check('a refresh keeps the box, its place and the selection', await js(`document.querySelectorAll('.card').length===5&&box()===was&&box().scrollTop===40&&String(getSelection())===chosen&&chosen.length===5`), await js(`[document.querySelectorAll('.card').length,box()===was,box().scrollTop,String(getSelection()),chosen]`))
+    check('a refresh keeps the box, its place and the selection', await js(`document.querySelectorAll('.card').length===6&&box()===was&&box().scrollTop===40&&String(getSelection())===chosen&&chosen.length===5`), await js(`[document.querySelectorAll('.card').length,box()===was,box().scrollTop,String(getSelection()),chosen]`))
     await js(`getSelection().removeAllRanges()`)
     await wait(300)
     check('and shows what came meanwhile, without moving', await js(`box().textContent.includes('新增的訊息 3')&&box().scrollTop===40`))

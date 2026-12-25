@@ -1,15 +1,16 @@
 // What the worker hands the panel. Plain JSON, shared by both sides.
 
-export type Status = 'working' | 'needs-you' | 'failed' | 'done' | 'idle'
+export type Status = 'working' | 'needs-you' | 'failed' | 'done' | 'waiting' | 'idle'
 
-export const STATUSES: readonly Status[] = ['working', 'needs-you', 'done', 'idle', 'failed']
+export const STATUSES: readonly Status[] = ['working', 'needs-you', 'done', 'waiting', 'idle', 'failed']
 
 /** Higher wins when several things are true at once (a chat replying while its worker asks you). */
 export const STATUS_RANK: Record<Status, number> = {
-  'needs-you': 5,
-  working: 4,
-  failed: 3,
-  done: 2,
+  'needs-you': 6,
+  working: 5,
+  failed: 4,
+  done: 3,
+  waiting: 2,
   idle: 1
 }
 
@@ -55,7 +56,7 @@ export type ItemCard = {
   id: string
   number: number
   title: string
-  /** How the filters read it. */
+  /** How the filters read it: Waiting is a waiting or a planned item. */
   status: Status
   /** The item's own status word: "In progress", "Waiting"… */
   word: string

@@ -47,6 +47,7 @@ export function sampleBoard(now: number): Board {
       ...Object.fromEntries(quiet.map((name, i) => [name, [chat(100 + i, 'Home', 400 + i * 700, i % 3 ? 'All quiet since yesterday.' : null, { home: true })]]))
     },
     itemsByBot: {
+      Newsletter: [item(3, 108, 'waiting', 'January issue', 900, { waitFor: 'The three customer stories. Kim sends the last one after the holidays, and the photos for all of them come with it, so the layout starts then.' }), item(4, 108, 'planned', 'Shorter sign-up form', 1500)],
       Harbor: [
         item(41, 1, 'in_progress', 'Cart total is one cent off for some currencies', 3, { links: link('w0', 'w1', 'w2', 'old1', 'old2', 'old3') }),
         item(42, 1, 'waiting', 'New checkout page', 35, { waitFor: 'Sam tries it on a phone; next look at 10:00' }),

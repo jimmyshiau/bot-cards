@@ -11,12 +11,14 @@ answered on the card, and how an agent's messages are shown, follow [Fleet Flow]
 
 ## What it shows
 
-- **Filters:** Working, Needs you, Done, Idle, Failed. Counts are bot chats; items and workers
-  inside a chat are not counted again. With no filter on, everything shows. The first open has
-  Working, Needs you and Done on. The choice and folded cards are remembered.
+- **Filters:** Working, Needs you, Done, Waiting, Idle, Failed. Counts are bot chats, by their strongest
+  status; Waiting counts the waiting and planned items themselves. With Waiting on, a chat with such an item
+  shows whatever its status; if nothing else lets it through, only those items show, under a gray title. With
+  no filter on, everything shows. The first open has all but Idle and Failed on. The choice and folded cards are remembered.
 - **Bots**, newest chat activity first. A chat takes the strongest status among itself, its items and its
-  workers: Needs you, Working, Failed, Done, Idle.
-- **Items** keep their own status word. A waiting one shows what it waits for, one that needs you shows the
+  workers: Needs you, Working, Failed, Done, Waiting, Idle.
+- **Items** keep their own status word. Every open item shows, also when its chat is closed; one without a chat
+  sits under Home. A waiting one shows what it waits for, one that needs you shows the
   question.
 - **Workers** sit in the item they are linked to (or were started for), else under the chat that started
   them. A worker started by a worker goes under the same chat. 30 minutes after it ends, a worker's card

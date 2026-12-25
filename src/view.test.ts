@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
-import type { Board, ChatCard, Status } from './protocol'
-import { initials, mergePrefs, summary, timeAgo, toggleFilter, toggleFold, visibleBots } from './view'
+import type { Board, ChatCard, ItemCard, Status } from './protocol'
+import { countStatuses, initials, mergePrefs, summary, timeAgo, toggleFilter, toggleFold, visibleBots } from './view'
 
 const chat = (id: string, status: Status): ChatCard => ({
   id, title: id, status, why: '', at: null, preview: null, items: [], workers: [], finished: 0, open: null, talk: { session: null, busy: false, rev: '' }
@@ -14,10 +14,33 @@ const board: Board = {
   errors: []
 }
 
-test('the first open shows Working, Needs you and Done; an emptied choice is kept', () => {
-  assert.deepEqual(mergePrefs(null).filters, ['working', 'needs-you', 'done'])
+test('the first open shows Working, Needs you, Done and Waiting; an emptied choice is kept', () => {
+  assert.deepEqual(mergePrefs(null).filters, ['working', 'needs-you', 'done', 'waiting'])
   assert.deepEqual(mergePrefs({ filters: [] }).filters, [])
-  assert.deepEqual(mergePrefs({ filters: ['idle', 'nonsense'] }).filters, ['idle'])
+  assert.deepEqual(mergePrefs({ version: 2, filters: ['idle', 'nonsense'] }).filters, ['idle'])
+})
+
+test('a choice from before Waiting is kept, and gets Waiting once', () => {
+  const old = mergePrefs({ filters: ['failed', 'idle'], folded: { 'bot:a': true } })
+  assert.deepEqual([old.filters, old.folded], [['waiting', 'idle', 'failed'], { 'bot:a': true }])
+  const off = JSON.parse(JSON.stringify(toggleFilter(old, 'waiting')))
+  assert.deepEqual(mergePrefs(off).filters, ['idle', 'failed'])
+})
+
+test('Waiting lets a chat pass for its waiting items, and then shows only those', () => {
+  const item = (id: string, status: Status) => ({ id, status }) as ItemCard
+  const items = [item('w', 'waiting'), item('p', 'waiting'), item('i', 'idle')]
+  const b: Board = {
+    ...board,
+    bots: [{ ...board.bots[0], chats: [{ ...chat('failed', 'failed'), items, finished: 2 }, { ...chat('waits', 'waiting'), items: [item('x', 'waiting')] }, chat('idle', 'idle')] }]
+  }
+  assert.equal(countStatuses(b).waiting, 3)
+  assert.equal(countStatuses(b).idle, 1)
+  const seen = (...filters: Status[]) => (visibleBots(b, { ...mergePrefs(null), filters })[0]?.chats ?? []).map((c) => [c.id, c.quiet, c.items.map((i) => i.id).join(''), c.finished])
+  assert.deepEqual(seen('waiting'), [['failed', true, 'wp', 0], ['waits', true, 'x', 0]])
+  assert.deepEqual(seen('waiting', 'failed'), [['failed', false, 'wpi', 2], ['waits', true, 'x', 0]])
+  assert.deepEqual(seen('idle'), [['idle', false, '', 0]])
+  assert.equal(seen().length, 3)
 })
 
 test('a bot shows with its passing chats; no filter shows every bot', () => {
@@ -28,7 +51,7 @@ test('a bot shows with its passing chats; no filter shows every bot', () => {
 
 test('filters and folds toggle', () => {
   const prefs = mergePrefs(null)
-  assert.deepEqual(toggleFilter(toggleFilter(prefs, 'idle'), 'done').filters, ['working', 'needs-you', 'idle'])
+  assert.deepEqual(toggleFilter(toggleFilter(prefs, 'idle'), 'done').filters, ['working', 'needs-you', 'waiting', 'idle'])
   const folded = toggleFold(prefs, 'bot:a')
   assert.deepEqual(mergePrefs(JSON.parse(JSON.stringify(folded))).folded, { 'bot:a': true })
   assert.deepEqual(toggleFold(folded, 'bot:a').folded, {})

@@ -140,6 +140,7 @@ export function createReader({ run, workspaces, now: clock = Date.now }: Sources
         cursor = text(r.nextCursor)
         if (!cursor) break
       }
+      if (cursor) errors.add(`${bot} has more open items than the ${value.length} shown`)
       items.set(bot, { at: now, value })
     } catch (e) {
       errors.add((e as Error).message)
