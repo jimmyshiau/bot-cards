@@ -124,7 +124,11 @@ export function placesOf(bots: VisibleBot[]): Places {
 
 /** A filtered chat has the status of what is left of it, which is also what puts it in its place. */
 function visibleChat(prefs: Prefs, chat: ChatCard): Array<ChatCard & { quiet: boolean }> {
-  if (passes(prefs, chat.status)) return [{ ...chat, quiet: chat.status === 'waiting' }]
+  if (passes(prefs, chat.status)) {
+    // Without Waiting its waiting items stay out, except for one with a worker that a filter asks for.
+    const items = passes(prefs, 'waiting') ? chat.items : chat.items.filter((item) => !isWaiting(item) || item.workers.some((w) => passes(prefs, w.status)))
+    return [{ ...chat, items, quiet: chat.status === 'waiting' }]
+  }
   if (!prefs.filters.includes('waiting') || !chat.items.some(isWaiting)) return []
   return [{ ...chat, status: 'waiting', quiet: true, items: chat.items.filter(isWaiting), workers: [], finished: 0 }]
 }

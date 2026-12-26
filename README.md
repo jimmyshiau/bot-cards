@@ -53,7 +53,8 @@ their levels, colors and look, how a Mac's memory is counted, how the GPU is rea
 - **Filters:** Working, Needs you, Done, Waiting, Idle, Failed. Counts are bot chats, by their strongest
   status; Waiting counts the waiting and planned items themselves. With Waiting on, a chat with such an item
   shows whatever its status; if nothing else lets it through, only those items show, under a gray title. With
-  no filter on, everything shows. The first open has all but Idle and Failed on. The choice and folded cards are remembered.
+  Waiting off and another filter on, waiting and planned items are not drawn, except one with a worker whose status is on;
+  their chat stays. With no filter on, everything shows. The first open has all but Idle and Failed on. The choice and folded cards are remembered.
 - **Bots** by status: Needs you, Working, Failed, Done, Waiting, Idle, and of the same status the newest activity first.
   The chats of a bot, what is inside a chat, and the workers of an item go the same way. A chat takes the strongest status
   among itself, its items and its workers, and a bot that of its chats. With a filter on, both go by what is left of them,

@@ -72,7 +72,7 @@ test('the computer cards show at first, and hiding them is remembered', () => {
   assert.equal(mergePrefs(JSON.parse(JSON.stringify({ ...mergePrefs(null), machine: false }))).machine, false)
 })
 
-// The order of the cards.
+// The order of the cards, and what a filter leaves of them.
 const ALL = { ...mergePrefs(null), filters: [] as Status[] }
 const RANKED: Status[] = ['needs-you', 'working', 'failed', 'done', 'waiting', 'idle']
 const talk = (session: string | null = null) => ({ session, busy: false, rev: '' })
@@ -134,4 +134,29 @@ test('while cards must stay they keep their places, and a new one comes after th
   assert.deepEqual(visibleBots(now, ALL, places)[0].chats[0].inside.map((x) => x.item!.id), ['i', 'j'])
   assert.equal(botIds({ ...now, bots: [aBot('new', [aChat('9', 'needs-you', 99)], 99), ...now.bots] }, ALL, places), 'xynew')
   assert.equal(botIds(now), 'yx')
+})
+
+test('with Waiting off, a chat that passes leaves out its waiting items and nothing else', () => {
+  const items = [anItem('n', 'needs-you'), anItem('w', 'waiting'), anItem('p', 'waiting'), anItem('i', 'idle')]
+  const c = aChat('c', 'needs-you', 0, { items, workers: [aWorker('d', 'done')], finished: 2 })
+  const with_ = (...filters: Status[]) => insides(c, { ...ALL, filters })
+  assert.equal(with_('needs-you'), 'ndi', 'the done worker stays: the other filters go by the chat')
+  assert.equal(with_('needs-you', 'waiting'), 'ndpwi')
+  assert.equal(with_(), 'ndpwi')
+  const b = aBoard(aBot('b', [c]))
+  assert.equal(countStatuses(b).waiting, 2)
+  assert.equal(visibleBots(b, { ...ALL, filters: ['needs-you'] })[0].chats[0].finished, 2, 'the chat’s own count')
+})
+
+test('with Waiting off, a waiting item stays for a worker whose status is on', () => {
+  const c = aChat('c', 'working', 0, { items: [anItem('r', 'waiting', 0, [aWorker('1', 'working'), aWorker('2', 'done')]), anItem('d', 'waiting', 0, [aWorker('3', 'done')])] })
+  assert.equal(insides(c, { ...ALL, filters: ['working'] }), 'r')
+  assert.equal(insides(c, { ...ALL, filters: ['working', 'done'] }), 'dr')
+  assert.deepEqual(visibleBots(aBoard(aBot('b', [c])), { ...ALL, filters: ['working'] })[0].chats[0].inside[0].item!.workers.map((w) => w.id), ['1', '2'], 'whole')
+})
+
+test('with Waiting off, a chat with only waiting items stays when its own status is on', () => {
+  const b = aBoard(aBot('b', [aChat('c', 'done', 0, { items: [anItem('w', 'waiting')] }), aChat('x', 'waiting', 0, { items: [anItem('y', 'waiting')] })]))
+  const [{ bot, chats }] = visibleBots(b, { ...ALL, filters: ['done'] })
+  assert.deepEqual([bot.status, chats.map((c) => [c.id, c.quiet, c.inside.length])], ['done', [['c', false, 0]]])
 })

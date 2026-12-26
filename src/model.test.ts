@@ -10,7 +10,7 @@ import {
   type RawWorker
 } from './model'
 import type { Board } from './protocol'
-import { countStatuses } from './view'
+import { countStatuses, mergePrefs, visibleBots } from './view'
 
 const NOW = 1_800_000_000_000
 const MIN = 60_000
@@ -117,6 +117,21 @@ test('a worker two items link shows once, under the one in progress', () => {
     workers: [worker(1, { creatorSessionId: id(1) })]
   })
   assert.deepEqual(chatOf(b, 1)!.items.map((i) => [i.number, i.workers.length]), [[1, 0], [2, 1]])
+})
+
+test('a waiting item can have a worker at work, and then shows with Waiting off', () => {
+  const b = build({
+    itemsByBot: { Ada: [item(1, 'waiting', { links: [link(1)] }), item(2, 'planned')] },
+    agents: [pane(1, 'Ada')],
+    workers: [worker(1, { creatorSessionId: id(1) })]
+  })
+  const chat = chatOf(b, 1)!
+  const worked = chat.items.find((i) => i.number === 1)!
+  assert.deepEqual([worked.status, worked.workers.length], ['waiting', 1])
+  const status = worked.workers[0].status
+  assert.equal(chat.status, status)
+  const seen = visibleBots(b, { ...mergePrefs(null), filters: [status] })[0].chats[0].inside
+  assert.deepEqual(seen.map((x) => x.item?.number), [1])
 })
 
 test('a worker started for an item goes there before the item links it', () => {

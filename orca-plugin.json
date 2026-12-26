@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "bot-cards",
   "name": "Bot Cards",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "description": "One card per bot, with the work items and workers that belong to each of its chats drawn inside it.",
   "icon": "media/logo.png",
   "author": {
