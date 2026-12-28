@@ -151,8 +151,8 @@ export type AskQuestion = {
 /** A question for the owner, word for word. */
 export type Ask = { event: string; context: string; questions: AskQuestion[] }
 
-/** Why a question can only be answered in its chat. `moved`: the item was handed over since. */
-export type AskBlock = 'closed' | 'moved' | 'unreadable'
+/** Why a question can only be answered in its chat. `moved`: the item was handed over since. `none`: a comment that asks nothing. */
+export type AskBlock = 'closed' | 'moved' | 'unreadable' | 'none'
 
 /** An answer that went out, in words. `unsure`: Orca did not confirm it. */
 export type Given = { state: 'sent' | 'unsure'; said: string }

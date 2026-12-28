@@ -1,5 +1,5 @@
 // Draws the panel in a headless Chrome with made-up data, checks clicks and keys, and saves PNGs.
-//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|parts|since|messages|messages2|lost|failed|taken|order|order2|wide|scrollbar|config]      CHROME=<path to a Chrome or Chromium binary>
+//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|parts|since|messages|messages2|lost|failed|taken|plain|order|order2|wide|scrollbar|config]      CHROME=<path to a Chrome or Chromium binary>
 // Needs Node 22.13 or newer. Development only; Orca never loads this file.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -26,7 +26,7 @@ const data=import('/dev/fixtures.ts');const start=Date.now();window.shift=0;
 window.orca={settings:{async get(){window.settingReads++;if(window.failSettings)throw new Error('down');return{...window.saved}},async set(k,v){if(window.failSave)throw new Error('refused');window.saved[k]=v;window.heard.forEach(f=>f({key:k}))},onDidChange(f){window.heard.push(f);return{dispose(){}}}},plugin:{on(_,f){window.push=f},async request(name,input){
   const m=await data;
   if(name==='board.get'){if(window.lost)return m.lostBoard(start,window.lost==='known');const b=m.sampleBoard(start,window.messages,window.taken);if(window.shift){b.bots.unshift({...b.bots[3],id:'new',name:'New bot'})}window.alter?.(b);return b}
-  if(name==='ask.get'){const a=structuredClone(m.sampleAsks[input.uid]);return{...a,given:window.given[input.uid]??a.ask.questions.map(()=>null)}}
+  if(name==='ask.get'){const a=structuredClone(window.asks?.[input.uid.slice(-2)]??m.sampleAsks[input.uid]);return{...a,given:window.given[input.uid]??a.ask.questions.map(()=>null)}}
   if(name==='ask.answer'){window.answered.push(input);const v=await import('/src/view.ts');const qs=m.sampleAsks[input.uid].ask.questions;const said=v.saidBy(qs,input.picks);const g=window.given[input.uid]??=qs.map(()=>null);said.forEach((s,q)=>{if(s)g[q]={state:'sent',said:s}});return{result:'sent',given:structuredClone(g),canRetry:false}}
   if(name==='talk.get'){window.reads.push(input.session);if(window.failRead)throw new Error('down');return (await import('/src/talk.ts')).pickTalk(m.sampleTalk(input.session,window.more),()=>'客服小幫手')}
   if(name==='usage.get'){window.usageReads++;if(window.failUsage)throw new Error('down');return m.sampleUsage(start)}
@@ -75,11 +75,14 @@ toChrome.on('error', () => {})
 let seq = 0
 const waiting = new Map()
 const problems = []
+/** What the page wrote to the console as an error. */
+const complaints = []
 const heard = (m) => {
   if (m.id) {
     waiting.get(m.id)?.(m)
     waiting.delete(m.id)
   } else if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text)
+  else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') complaints.push(m.params.args.map((a) => a.description ?? a.value).join(' '))
 }
 let partial = []
 fromChrome.on('data', (chunk) => {
@@ -737,6 +740,65 @@ try {
     check('nor while an answer counts down', (await at(12)) === '1|Nightly build' && (await phase(MANY)) === 'pending', [await at(12), await phase(MANY)])
     await wait(3500)
     check('which then goes out once', (await sent()) === 1, await sent())
+  }
+  if (part('plain')) {
+    // Item 7 is in Needs you again, with a comment and no question; item 12 has a new question.
+    const card = (n, event) => `.item:has([data-ask$="${n}|${event}"])`
+    const again = (event, note, asked) => `window.alter=b=>{for(const i of b.bots.flatMap(b=>b.chats).flatMap(c=>c.items))if(i.ask?.uid.endsWith('07')){i.ask.event='${event}';i.at+=${event.slice(1)};i.note='${note}'}else if(i.ask){i.ask.event='${asked}'}}`
+    const asking = (event, ...questions) => ({ ask: { event, context: '', questions }, block: null, canRetry: false })
+    const ship = { prompt: 'Ship it now?', options: [{ label: 'Yes', detail: '' }, { label: 'No', detail: '' }], recommended: null, multi: false }
+    await show(320, 'light', null)
+    const uids = JSON.parse(await js(`import('/dev/fixtures.ts').then(m=>JSON.stringify(Object.keys(m.sampleAsks)))`))
+    const show7 = async (event, note, view, asked = 'e12') => {
+      await js(`window.asks=${JSON.stringify({ [uids[0].slice(-2)]: view, [uids[1].slice(-2)]: asking(asked, ship) })};${again(event, note, asked).replace("endsWith('07')", `endsWith('${uids[0].slice(-2)}')`)};push()`)
+      await wait(700)
+      return card(uids[0].slice(-2), event)
+    }
+    for (const [width, theme] of [[320, 'light'], [400, 'dark']]) {
+      await show(width, theme, null)
+      for (const block of ['none', 'unreadable']) {
+        const event = block === 'none' ? 'e70' : 'e71'
+        const it = await show7(event, 'The draft is ready.', { ...asking(event), block })
+        const says = await text(`${it} .ask`)
+        check(`${width}px, ${block}: the note and Open chat, nothing to answer`, says === `The draft is ready. ${block === 'none' ? '' : 'This question cannot be answered here. '}Open chat` && (await js(`document.querySelectorAll('${it} .ask button').length`)) === 1 && (await phase(it)) === 'open', [says, await phase(it)])
+        if (folder && block === 'none') {
+          await shoot(`plain-${width}-${theme}.png`, it)
+          await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 2, mobile: false })
+        }
+        await js('window.opened=[]')
+        await click(`${it} [data-f="open"]`)
+        check(`${width}px, ${block}: Open chat opens its chat`, (await js('window.opened.length')) === 1)
+        await mouse('mouseMoved', { x: 60, y: 20 })
+      }
+      let it = await show7('e72', 'Ship it now?', asking('e72', ship), 'e13')
+      check(`${width}px: a question asked later shows its buttons`, (await js(`document.querySelectorAll('${it} [data-option]').length`)) === 2, await text(`${it} .ask`))
+      check(`${width}px: nothing failed so far`, !problems.length && !complaints.length, [problems, complaints])
+    }
+    await js(`window.alter=b=>{for(const i of b.bots.flatMap(b=>b.chats).flatMap(c=>c.items))if(i.status==='needs-you'){i.ask=null;i.note=null}};push()`)
+    await wait(500)
+    check('Needs you without any words has Open chat too', (await js(`[...document.querySelectorAll('.item[data-s="needs-you"]')].map(i=>i.querySelector('.ask-act')?.textContent).join()`)) === 'Open chat,Open chat')
+    await js('window.opened=[]')
+    await click('.item[data-s="needs-you"] .ask-act')
+    check('which opens its chat', (await js('window.opened.length')) === 1)
+    await mouse('mouseMoved', { x: 60, y: 20 })
+
+    // A card that cannot be drawn: an option that is not one.
+    const bad = await show7('e73', 'Which one?', asking('e73', { ...ship, options: [null] }), 'e14')
+    const other = card(uids[1].slice(-2), 'e14')
+    check('a card that fails shows its note and Open chat', (await text(`${bad} .ask`)) === 'Which one? Open chat', await text(`${bad} .ask`))
+    check('the card after it is drawn', (await js(`document.querySelectorAll('${other} [data-option]').length`)) === 2, await text(`${other} .ask`))
+    check('and the board has no error', await js(`document.getElementById('errors').hidden`), await text('#errors'))
+    const told = complaints.length
+    await js('push()')
+    await wait(500)
+    check('the failure is told once', told === 1 && complaints.length === 1, complaints)
+    // One bot the panel cannot draw at all.
+    await js(`window.alter=b=>{b.bots.find(x=>x.name==='Harbor').chats[0].items[0].title=Symbol('x')};push()`)
+    await wait(500)
+    check('a bot that cannot be drawn leaves the others', (await js(`[...document.querySelectorAll('.card .name')].some(e=>e.textContent==='Release')`)) && (await text('.card.failed'))?.startsWith('Harbor'), await text('.card.failed'))
+    await js('window.alter=null;push()')
+    await wait(500)
+    check('and comes back when it can', !(await js(`!!document.querySelector('.card.failed')`)))
   }
   if (part('since')) {
     const FOLD = (n) => `[data-key$="#${n}"].asked`

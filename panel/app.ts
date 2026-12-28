@@ -356,7 +356,20 @@ function cardHead(opts: {
     : `<div class="card-head">${inner}</div>`
 }
 
+let toldFailure = ''
+/** One bot that cannot be drawn does not take the others with it. */
 function botCard(bot: BotCard, chats: VisibleChat[]): string {
+  try {
+    return drawBot(bot, chats)
+  } catch (e) {
+    // Once, not at every refresh.
+    if (toldFailure !== String(e)) console.error('A bot could not be drawn:', e)
+    toldFailure = String(e)
+    return `<section class="card failed"><p class="empty">${esc(bot.name)} could not be drawn.</p></section>`
+  }
+}
+
+function drawBot(bot: BotCard, chats: VisibleChat[]): string {
   const key = `bot:${bot.id}`
   const head = cardHead({
     key,
@@ -410,11 +423,15 @@ function itemCard(item: ItemCard, chat: ChatCard): string {
     tip(`#${item.number} ${item.title}`, `${item.open?.kind === 'workspace' ? `opens ${HOME}` : `opens “${chat.title}”`}${item.madeIn ? `, made in “${item.madeIn}”` : ''}`, item.at),
     `<span>${esc(item.title)}</span>`
   )
+  const noteKey = `item-note:${item.id}`
+  if (item.open) targets.set(noteKey, item.open)
   const note = item.ask
     ? `${item.since ? foldLine(item, item.since) : ''}${item.since && !isUnfolded(item) ? '' : `<div data-ask="${esc(askKey(item.ask))}"></div>`}`
     : item.note
       ? `<p class="note${item.status === 'waiting' ? ' wait' : ''}" title="${esc(item.note)}">${esc(item.note)}</p>`
-      : ''
+      : item.status === 'needs-you' && item.open
+        ? `<div class="ask-acts"><button class="ask-act" data-key="${esc(noteKey)}" data-act="open">${openLabel(item.open)}</button></div>`
+        : ''
   const inside = item.workers.map(workerCard).join('') + finished(item.finished)
   return (
     `<div class="item" data-s="${item.status}"><div class="item-head">` +

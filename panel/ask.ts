@@ -4,7 +4,7 @@ import type { AskBlock } from '../src/protocol'
 import { UNDO_MS, type Reply } from '../src/reply'
 
 const SETTLE_MS = 400
-const BLOCKED: Record<AskBlock, string> = {
+const BLOCKED: Record<Exclude<AskBlock, 'none'>, string> = {
   closed: 'The chat that asked is closed.',
   moved: 'This item was handed over after the question was asked.',
   unreadable: 'This question cannot be answered here.'
@@ -161,7 +161,9 @@ export function createAskCard(reply: Reply, question: () => string, opens: () =>
     if (at.phase === 'unsure') return [...notes, ...unsure]
     if (at.phase === 'gone') return [note('This no longer waits for your answer.')]
     if (at.phase === 'unread') return [note('This question could not be read.', 'bad'), acts(again(), ...open())]
+    if (at.block === 'none') return [...notes, acts(...open())]
     if (at.block) return [...notes, note(BLOCKED[at.block]), acts(...open())]
+    if (!questions) return [...notes, acts(...open())]
     if (at.phase === 'open' && !reply.single()) {
       const out = given.length && !doubt.length ? [note('Sent. What is left open can still be answered.', 'good')] : []
       return [...notes, ...unsure, ...out, acts(button('send', 'ask-act', 'Send', reply.submit), ...(questions > 1 ? [el('span', 'ask-count')] : []))]
@@ -192,6 +194,22 @@ export function createAskCard(reply: Reply, question: () => string, opens: () =>
   }
 
   function draw(): void {
+    try {
+      build()
+    } catch (e) {
+      console.error('A question could not be drawn:', e)
+      // No answer goes out that nobody can see or stop. Undo draws again.
+      if (at.phase === 'pending') return reply.undo()
+      clearInterval(tick)
+      const to = opens()
+      const acts = el('div', 'ask-acts')
+      if (to) acts.append(button('open', 'ask-act', to.label, to.press))
+      root.replaceChildren(el('div', 'ask-q', question()), acts)
+      root.dataset.phase = 'failed'
+    }
+  }
+
+  function build(): void {
     // Rebuilt only when it says something new: a running countdown and a text box stay as they are.
     const { picks: _, ...says } = at
     const now = JSON.stringify([says, whole, question(), opens()?.label])

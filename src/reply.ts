@@ -77,11 +77,12 @@ export function createReply({ uid, event, get, answer, memory, after, changed, s
       at.picks[q] = { options: [], other: '' }
       at.typing[q] = false
     })
-    at.phase = at.given.includes(null) ? 'open' : at.given.some((g) => g!.state === 'unsure') ? 'unsure' : 'sent'
+    // Without a question nothing can have been answered.
+    at.phase = !at.given.length || at.given.includes(null) ? 'open' : at.given.some((g) => g!.state === 'unsure') ? 'unsure' : 'sent'
   }
 
   function show(view: AskView): void {
-    if (view.ask && view.ask.event !== at.ask?.event) {
+    if (view.ask && (view.ask.event !== at.ask?.event || view.ask.questions.length !== at.ask.questions.length)) {
       at.picks = view.ask.questions.map(() => ({ options: [], other: '' }))
       at.typing = view.ask.questions.map((q) => q.options.length === 0)
       at.given = view.ask.questions.map(() => null)
@@ -178,7 +179,7 @@ export function createReply({ uid, event, get, answer, memory, after, changed, s
     if (out.result === 'sent') sent?.()
   }
 
-  const open = (q?: number) => at.phase === 'open' && !at.block && (q === undefined || !at.given[q])
+  const open = (q?: number) => at.phase === 'open' && !at.block && !!at.given.length && (q === undefined || !at.given[q])
 
   function submit(): void {
     if (open() && ready()) countDown()

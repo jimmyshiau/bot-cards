@@ -115,7 +115,7 @@ name, as the words you chose or typed plus one line that names the item and the 
 - An answer is sent once. If Orca does not confirm it, the card says it may have been sent and offers
   "Open chat", and "Try again" when Orca can repeat that same send without sending it twice.
 - Only "Open chat" is offered when the chat is closed, the item was handed over after the question, or it cannot
-  be read exactly. Permission prompts, and chats that wait without an item, are answered in the chat.
+  be read exactly. An item that needs you without a question shows its note and "Open chat". Permission prompts, and chats that wait without an item, are answered in the chat.
 
 ![One of three questions answered, made-up data](docs/parts-400-dark.png)
 

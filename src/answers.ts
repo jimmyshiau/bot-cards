@@ -45,6 +45,8 @@ export function pickAsk(item: any, events: any[]): Read {
     return text
   }
   const raw = obj(obj(asked.data).ask)
+  // An item can also be put in Needs you with only a comment. Then there is nothing to answer here.
+  if (raw.questions === undefined || (Array.isArray(raw.questions) && !raw.questions.length)) return { ask, block: 'none' }
   const questions = arr(raw.questions)
   if (!questions.length || questions.length > MAX_QUESTIONS) exact = false
   ask.questions = questions.slice(0, MAX_QUESTIONS).map((q) => {

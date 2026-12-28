@@ -51,11 +51,11 @@ const textOf = (args: string[]) => args[4].slice('--text='.length)
 const request = (...picks: Pick[]) => ({ uid: UID, event: 'e31', picks, before: [] as number[], retry: false })
 
 /** A panel's card on that worker, with a clock the test moves. */
-function panel(answers: ReturnType<typeof createAnswers>, memory: Memory = store()) {
+function panel(answers: ReturnType<typeof createAnswers>, memory: Memory = store(), event = 'e31') {
   const timers = new Set<{ fn: () => void }>()
   const reply = createReply({
     uid: UID,
-    event: 'e31',
+    event,
     get: (uid) => answers.get({ uid }),
     answer: answers.answer,
     memory,
@@ -372,7 +372,11 @@ test('no buttons when the chat closed, the item moved, or the question is not ex
     // Made elsewhere, and the chat that asked is gone.
     ['closed', (o) => (o.item.chat = { id: REQUEST }) && (o.closed = true)],
     ['unreadable', (o) => (o.asked.data.ask.questions = [{ prompt: 'A\u202eB', options: [] }])],
-    ['unreadable', (o) => (o.asked.data.ask.questions = [])],
+    ['unreadable', (o) => (o.asked.data.ask.questions = 'Ship?')],
+    ['unreadable', (o) => (o.asked.data.ask.questions = [null])],
+    ['unreadable', (o) => (o.item.question = null)],
+    ['none', (o) => (o.asked.data.ask.questions = [])],
+    ['none', (o) => (o.asked.data = { text: 'It is ready.' })],
     ['unreadable', (o) => delete o.asked.actor.chatId]
   ]
   for (const [block, change] of cases) {
@@ -385,6 +389,63 @@ test('no buttons when the chat closed, the item moved, or the question is not ex
     await wait()
     assert.equal(o.sends.length, 0)
   }
+})
+
+test('an item without a question is never sent or answered, and is read again', async () => {
+  const o = fake()
+  const { ask } = o.asked.data
+  for (const data of [{ text: 'It is ready.' }, { text: '', ask: { questions: [] } }, { text: '', ask: 'broken' }]) {
+    o.asked.data = data
+    const { reply, at, wait, counting } = await ready(o)
+    assert.equal(at.phase, 'open')
+    assert.equal(reply.held(), false)
+    assert.equal(reply.answered(), 0)
+    reply.pick(0, 0)
+    reply.openOther(0)
+    reply.type(0, 'x')
+    reply.enter()
+    reply.submit()
+    reply.retry()
+    assert.equal(counting(), 0)
+    await wait()
+    assert.equal((await workerFor(o).answer(request())).result, 'changed')
+    assert.equal(o.sends.length, 0)
+    // A question that comes later on the same card gets its buttons.
+    o.asked.data = { ask }
+    await reply.load()
+    assert.equal(at.block, null)
+    assert.deepEqual([at.picks.length, at.typing.length, at.given], [1, 1, [null]])
+    reply.pick(0, 1)
+    await wait()
+    assert.equal(at.phase, 'sent')
+    assert.equal(textOf(o.sends[0]).split('\n')[0], 'Wait')
+    o.sends = []
+  }
+})
+
+test('a later question of an item is open, whatever was answered before it', async () => {
+  const memory = store()
+  const first = await ready(fake(), memory)
+  first.reply.pick(0, 0)
+  await first.wait()
+  assert.equal(first.at.phase, 'sent')
+  const { o, at } = first
+  o.old = [o.asked, { id: 'e32', kind: 'commented', actor: { kind: 'owner' }, data: { answers: 'e31' } }]
+  const next = async (data: any) => {
+    o.asked = { ...o.asked, id: 'e33', data }
+    o.item.question = { eventId: 'e33' }
+    const p = panel(workerFor(o), memory, 'e33')
+    await p.reply.load()
+    return p.at
+  }
+  assert.deepEqual([(await next({ text: 'It is ready.' })).phase, at.phase], ['open', 'sent'])
+  const asked = await next({ ask: { questions: [WHEN] } })
+  assert.deepEqual([asked.phase, asked.block, asked.given], ['open', null, [null]])
+  // The same event again: what went out stays out.
+  o.item.question = { eventId: 'e31' }
+  o.asked = o.old[0]
+  o.old = []
+  assert.equal((await ready(o, memory)).at.phase, 'sent')
 })
 
 test('a chat that closes during the countdown gets nothing', async () => {
