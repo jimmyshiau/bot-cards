@@ -119,6 +119,10 @@ export const DONE_WINDOW_MS = 30 * 60_000
 /** Older workers an item in Needs you still shows, so that you can get to the workspaces you have to review. */
 export const REVIEW_CARDS = 4
 
+/** What Orca calls the runs it does on its own in a bot's home. They are never chats and cannot be opened. */
+const OWN_RUNS = new Set(['Look around', 'Tidy-up'])
+const isOwnRun = (agent: RawAgent): boolean => OWN_RUNS.has(agent.title ?? '')
+
 const SUCCEEDED = new Set(['succeeded', 'completed'])
 const FAILED = new Set(['failed', 'abandoned'])
 const SETTLED = new Set([...SUCCEEDED, ...FAILED, 'stopped', 'cancelled', 'canceled'])
@@ -236,14 +240,19 @@ const talkOf = (session: string | null | undefined, agent: RawAgent | undefined)
   rev: `${agent?.state ?? ''} ${agent?.updatedAt ?? ''}`
 })
 
+/** For an agent in a bot's home that `bot chats` does not list. */
+const unlistedName = (agent: RawAgent | undefined, max: number): string =>
+  agent?.kind === 'terminal' ? (clean(agent.title, max) ?? 'Terminal') : 'New chat'
+
 /** One status for a session on its own, without its items and workers. */
 function ownStatus(ctx: Ctx, id: string, agent: RawAgent | undefined, at: number | null): { status: Status; why: string } {
   const { now, outcomes } = ctx.inputs
   if (needsYouState(agent?.state)) return { status: 'needs-you', why: 'Waiting for your answer' }
   if (agent?.state === 'working') return { status: 'working', why: 'Replying now' }
-  const outcome = outcomes[id]
-  if (outcome?.outcome === 'failure' && (at === null || outcome.at >= at - 5_000)) {
-    return { status: 'failed', why: 'Last turn failed' }
+  // After a /clear the chat keeps its id, while its pane and Orca's events name the session that runs it now.
+  for (const key of [id, sessionIdOfPane(agent?.paneKey)]) {
+    const outcome = key ? outcomes[key] : undefined
+    if (outcome?.outcome === 'failure' && (at === null || outcome.at >= at - 5_000)) return { status: 'failed', why: 'Last turn failed' }
   }
   if (agent?.state === 'done' && at !== null && now - at < DONE_WINDOW_MS) return { status: 'done', why: 'Finished recently' }
   return { status: 'idle', why: agent ? 'Idle' : 'No open tab' }
@@ -459,14 +468,6 @@ function indexOf(inputs: BoardInputs): Ctx {
     const bot = inputs.bots.find((b) => b.name === ws.name)
     if (bot) botByFolder.set(ws.id, bot)
   }
-  for (const a of inputs.agents) {
-    const folder = workspaceKeyOf(a.worktreeId).id
-    if (a.orcaSessionId && folder && !botByChat.has(a.orcaSessionId)) {
-      const bot = botByFolder.get(folder)
-      if (bot) botByChat.set(a.orcaSessionId, bot)
-    }
-  }
-
   const byDispatch = new Map<string, RawWorker>()
   const bySession = new Map<string, RawWorker>()
   for (const w of [...inputs.workers, ...(inputs.lineage ?? [])]) {
@@ -474,7 +475,14 @@ function indexOf(inputs: BoardInputs): Ctx {
     const session = w.assigneeSessionId ?? sessionIdOfPane(w.assigneePaneKey)
     if (session && !bySession.has(session)) bySession.set(session, w)
   }
-  return { inputs, agentBySession, agentByPane, workspaceById, workspaceByPath, botByChat, botByFolder, byDispatch, bySession }
+  const ctx = { inputs, agentBySession, agentByPane, workspaceById, workspaceByPath, botByChat, botByFolder, byDispatch, bySession }
+  // A worker can run in a bot's home too. It has its own card, and what it started belongs to the chat above it.
+  const workers = new Set([...byDispatch.values()].map((w) => agentOfWorker(ctx, w)))
+  for (const a of inputs.agents) {
+    const bot = botByFolder.get(workspaceKeyOf(a.worktreeId).id ?? '')
+    if (bot && a.orcaSessionId && !botByChat.has(a.orcaSessionId) && !workers.has(a) && !isOwnRun(a)) botByChat.set(a.orcaSessionId, bot)
+  }
+  return ctx
 }
 
 /** Which bot each session and home folder belongs to, by bot id. */
@@ -486,7 +494,12 @@ export function ownersOf(inputs: BoardInputs): Owners {
   const chats = new Map(Object.values(inputs.chatsByBot).flat().map((c) => [c.id, c]))
   for (const [id, bot] of ctx.botByChat) {
     const chat = chats.get(id)
-    sessions.set(id, { bot: bot.id, name: chat?.home ? 'Home' : (clean(chat?.title, 60) ?? 'New chat') })
+    const name = chat ? (clean(chat.title, 60) ?? 'New chat') : unlistedName(ctx.agentBySession.get(id), 60)
+    sessions.set(id, { bot: bot.id, name: chat?.home ? 'Home' : name })
+  }
+  for (const a of inputs.agents) {
+    const bot = ctx.botByFolder.get(workspaceKeyOf(a.worktreeId).id ?? '')
+    if (bot && a.orcaSessionId && !sessions.has(a.orcaSessionId) && isOwnRun(a)) sessions.set(a.orcaSessionId, { bot: bot.id, name: a.title! })
   }
   const botByItem = new Map(inputs.bots.flatMap((bot) => (inputs.itemsByBot[bot.name] ?? []).map((item) => [item.uid, bot] as const)))
   // The newest task first: it names the worker, and says whose it is when several bots gave it one.
@@ -578,10 +591,13 @@ export function buildBoard(inputs: BoardInputs): Board {
   const bots = inputs.bots.map((bot): BotCard => {
     const chats = [...(inputs.chatsByBot[bot.name] ?? [])]
     const ids = new Set(chats.map((c) => c.id))
-    // Panes in the bot's home that `bot chats` has not named yet (a chat started a moment ago).
+    const listed = new Set(ids)
+    // For what Orca has no chat to open: the bot's own workspace, if Orca lists that.
+    const home = openWorkspace([...ctx.botByFolder].flatMap(([folder, owner]) => (owner.id === bot.id && ctx.workspaceById.get(folder)) || [])[0])
+    // Agents in the bot's home that `bot chats` does not list: a chat started a moment ago, or an agent in a terminal.
     for (const [session, owner] of botByChat) {
       if (owner.id === bot.id && !ids.has(session)) {
-        chats.push({ id: session, title: 'New chat' })
+        chats.push({ id: session, title: unlistedName(agentBySession.get(session), 160) })
         ids.add(session)
       }
     }
@@ -606,9 +622,12 @@ export function buildBoard(inputs: BoardInputs): Board {
       if (!agent && !chatItems.length && !placed.workers.length) continue
       const at = maxTime(agent?.updatedAt, chat.lastActivityAt)
       const own = ownStatus(ctx, chat.id, agent, at)
-      const open: OpenRequest | null = chat.id.startsWith('items:') ? null : { kind: 'bot-chat', bot: bot.name, chatId: chat.id }
+      const open: OpenRequest | null = listed.has(chat.id) ? { kind: 'bot-chat', bot: bot.name, chatId: chat.id } : home
       const items = chatItems
-        .map((i) => itemCard(i.raw, i.key, i.placed, agent?.state === 'working', inputs.since?.[chat.id], open))
+        .map((i) => {
+          const gone = i.raw.chatId && !listed.has(i.raw.chatId)
+          return itemCard(i.raw, i.key, i.placed, agent?.state === 'working', inputs.since?.[chat.id], gone ? home : open)
+        })
         .sort(newest)
       const workers = placed.workers.sort(newest)
       const status = topStatus([
@@ -627,7 +646,7 @@ export function buildBoard(inputs: BoardInputs): Board {
         workers,
         finished: placed.finished,
         open,
-        talk: talkOf(open && chat.id, agent)
+        talk: talkOf(chat.id.startsWith('items:') ? null : chat.id, agent)
       })
     }
     cards.sort(newest)

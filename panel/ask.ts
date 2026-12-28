@@ -42,7 +42,7 @@ const note = (text: string, cls = '') => el('div', `ask-note ${cls}`, text)
 
 export type AskCard = { el: HTMLElement; reply: Reply; draw: () => void; fit: () => void }
 
-export function createAskCard(reply: Reply, question: () => string, openChat: () => void): AskCard {
+export function createAskCard(reply: Reply, question: () => string, opens: () => { label: string; press: () => void } | null): AskCard {
   const root = el('div', 'ask')
   const { at } = reply
   let whole = false
@@ -145,7 +145,10 @@ export function createAskCard(reply: Reply, question: () => string, openChat: ()
       row.append(...buttons)
       return row
     }
-    const open = () => button('open', 'ask-act', 'Open chat', openChat)
+    const open = () => {
+      const to = opens()
+      return to ? [button('open', 'ask-act', to.label, to.press)] : []
+    }
     const again = () => button('retry', 'ask-act', 'Try again', reply.retry)
     const notes = at.note ? [note(at.note, 'bad')] : []
     if (at.phase === 'pending') return [countdown()]
@@ -154,11 +157,11 @@ export function createAskCard(reply: Reply, question: () => string, openChat: ()
     const given = at.given.flatMap((g) => (g ? [g] : []))
     if (at.phase === 'sent') return [note(questions > 1 ? `All ${questions} answers were sent.` : `You answered: ${given[0].said}`, 'good')]
     const doubt = given.filter((g) => g.state === 'unsure').map((g) => g.said)
-    const unsure = doubt.length ? [note(`Orca did not confirm it. It may have been sent: ${quote(doubt)}`, 'bad'), acts(...(at.canRetry ? [again()] : []), open())] : []
+    const unsure = doubt.length ? [note(`Orca did not confirm it. It may have been sent: ${quote(doubt)}`, 'bad'), acts(...(at.canRetry ? [again()] : []), ...open())] : []
     if (at.phase === 'unsure') return [...notes, ...unsure]
     if (at.phase === 'gone') return [note('This no longer waits for your answer.')]
-    if (at.phase === 'unread') return [note('This question could not be read.', 'bad'), acts(again(), open())]
-    if (at.block) return [...notes, note(BLOCKED[at.block]), acts(open())]
+    if (at.phase === 'unread') return [note('This question could not be read.', 'bad'), acts(again(), ...open())]
+    if (at.block) return [...notes, note(BLOCKED[at.block]), acts(...open())]
     if (at.phase === 'open' && !reply.single()) {
       const out = given.length && !doubt.length ? [note('Sent. What is left open can still be answered.', 'good')] : []
       return [...notes, ...unsure, ...out, acts(button('send', 'ask-act', 'Send', reply.submit), ...(questions > 1 ? [el('span', 'ask-count')] : []))]
@@ -191,7 +194,7 @@ export function createAskCard(reply: Reply, question: () => string, openChat: ()
   function draw(): void {
     // Rebuilt only when it says something new: a running countdown and a text box stay as they are.
     const { picks: _, ...says } = at
-    const now = JSON.stringify([says, whole, question()])
+    const now = JSON.stringify([says, whole, question(), opens()?.label])
     if (now === drawn) {
       marks()
       return fit()

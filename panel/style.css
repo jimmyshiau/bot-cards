@@ -370,6 +370,20 @@ button {
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
+/* What a click could not do, until it is closed */
+.failed {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.failed span {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+}
+.failed .icon-button {
+  flex: none;
+}
 
 /* List */
 main {

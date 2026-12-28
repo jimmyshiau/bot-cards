@@ -22,6 +22,12 @@
       <section class="gauges" id="gauges" aria-label="This computer" hidden></section>
     </header>
     <div class="errors" id="errors" role="status" hidden></div>
+    <div class="errors failed" id="failed" hidden>
+      <span id="failed-text" role="status"></span>
+      <button class="icon-button" id="failed-close" type="button" aria-label="Close this message" title="Close">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" /></svg>
+      </button>
+    </div>
     <main id="list" aria-label="Bots"></main>
     <section class="config" id="config" aria-labelledby="config-title" hidden></section>
     <script type="module" src="app.ts"></script>

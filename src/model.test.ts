@@ -416,6 +416,109 @@ test('a pane in a bot home that bot chats has not listed yet stays with the bot'
   assert.equal(chatOf(b, 77)!.title, 'New chat')
 })
 
+test("Orca's own runs in a bot home are not chats, unless bot chats lists one of that name", () => {
+  const plain = build()
+  for (const title of ['Look around', 'Tidy-up']) {
+    // At work, blocked and just done: none of it reaches the bot's status, its place or the counts.
+    for (const state of ['working', 'blocked', 'done']) {
+      const b = build({ agents: [...panes, pane(77, 'Bo', { title, state, updatedAt: ago(1) })] })
+      assert.deepEqual(b, plain)
+      assert.deepEqual(countStatuses(b), countStatuses(plain))
+    }
+    const listed = build({
+      chatsByBot: { Ada: [chat(1, { home: true })], Bo: [chat(20, { home: true }), chat(77, { title })] },
+      agents: [...panes, pane(77, 'Bo', { title, state: 'working' })]
+    })
+    assert.deepEqual([chatOf(listed, 77)!.title, chatOf(listed, 77)!.status, listed.bots.find((x) => x.name === 'Bo')!.status], [title, 'working', 'working'])
+  }
+  // Only the exact names.
+  const near = build({ agents: [...panes, pane(77, 'Bo', { title: 'Look around the shop' })] })
+  assert.equal(chatOf(near, 77)!.title, 'New chat')
+})
+
+const HOME = { kind: 'workspace', workspaceId: 'folder:Ada' }
+
+test('a chat Orca does not list yet opens the workspace of the bot, and itself once it is listed', () => {
+  const agents = [...panes, pane(77, 'Ada', { state: 'working' })]
+  assert.deepEqual(chatOf(build({ agents }), 77)!.open, HOME)
+  assert.equal(chatOf(build({ agents }), 77)!.talk.session, id(77))
+  const chatsByBot = { Ada: [chat(1, { home: true }), chat(77)], Bo: [] }
+  assert.deepEqual(chatOf(build({ agents, chatsByBot }), 77)!.open, { kind: 'bot-chat', bot: 'Ada', chatId: id(77) })
+  // Without a workspace to open there is no button.
+  assert.equal(chatOf(build({ agents, workspaces: [] }), 77)!.open, null)
+})
+
+test('a worker in the home of a bot has only its worker card, and so has what it started', () => {
+  const b = build({
+    agents: [...panes, pane(50, 'Ada', { state: 'working' }), pane(51, 'Ada', { kind: 'terminal', state: 'working', paneKey: 'tab:leaf' }), agent(52)],
+    workers: [
+      worker(1, { creatorSessionId: id(2), assigneeSessionId: id(50), worktreeId: 'folder:Ada' }),
+      worker(2, { creatorSessionId: id(2), assigneePaneKey: 'tab:leaf', worktreeId: 'folder:Ada' }),
+      worker(3, { creatorSessionId: id(50), creatorDispatchId: 'ctx_1', assigneeSessionId: id(52) })
+    ]
+  })
+  assert.deepEqual(b.bots.find((x) => x.name === 'Ada')!.chats.map((c) => c.id).sort(), [id(1), id(2)])
+  assert.deepEqual(chatOf(b, 2)!.workers.map((w) => w.id).sort(), ['ctx_1', 'ctx_2', 'ctx_3'])
+  assert.deepEqual(chatOf(b, 2)!.workers.find((w) => w.id === 'ctx_1')!.open, HOME)
+})
+
+test('after a /clear the chat keeps its one card: its id stays, only its pane names the new session', () => {
+  const cleared = pane(2, 'Ada', { paneKey: `structured-agent-session-${id(90)}:x`, updatedAt: ago(1) })
+  const make = (over: Partial<RawAgent>, outcomes = {}) => build({ agents: [pane(1, 'Ada'), { ...cleared, ...over }, pane(20, 'Bo')], outcomes })
+  const b = make({ state: 'working' })
+  assert.equal(chatOf(b, 90), undefined)
+  assert.deepEqual([chatOf(b, 2)!.status, chatOf(b, 2)!.open], ['working', { kind: 'bot-chat', bot: 'Ada', chatId: id(2) }])
+  // Orca's event about a failed turn names the new session.
+  assert.equal(chatOf(make({}, { [id(90)]: { outcome: 'failure', at: ago(1) } }), 2)!.status, 'failed')
+  assert.equal(chatOf(make({}), 2)!.status, 'done')
+})
+
+test('an agent in a terminal in the home of a bot is no chat: it has its own name and opens the workspace', () => {
+  const b = build({ agents: [...panes, pane(77, 'Ada', { kind: 'terminal', title: 'Tidy the notes' }), pane(78, 'Ada', { kind: 'terminal' })] })
+  assert.deepEqual([chatOf(b, 77)!.title, chatOf(b, 77)!.open], ['Tidy the notes', HOME])
+  assert.deepEqual([chatOf(b, 78)!.title, chatOf(b, 78)!.open], ['Terminal', HOME])
+})
+
+test('an item whose chat is gone sits under Home and opens the workspace; the others there open Home', () => {
+  const b = build({ itemsByBot: { Ada: [item(1, 'waiting', { chatId: id(99) }), item(2, 'waiting', { chatId: null }), item(3, 'waiting')] } })
+  const home = chatOf(b, 1)!
+  const chatOpen = { kind: 'bot-chat', bot: 'Ada', chatId: id(1) }
+  assert.deepEqual(home.items.map((i) => [i.number, i.open]), [[1, HOME], [2, chatOpen], [3, chatOpen]])
+  assert.deepEqual(home.open, chatOpen)
+})
+
+test('on a full board every button opens a chat Orca lists or a workspace it lists', () => {
+  const inputs: Partial<BoardInputs> = {
+    chatsByBot: { Ada: [chat(1, { home: true }), chat(2), chat(3, { closed: true })], Bo: [] },
+    itemsByBot: {
+      Ada: [item(1, 'in_progress', { links: [link(1), link(9, 'working')] }), item(2, 'waiting', { chatId: id(99) }), item(3, 'planned', { chatId: id(3) }), item(4, 'needs_you', { chatId: id(77) }), item(5, 'waiting', { chatId: null })],
+      Bo: [item(6, 'waiting', { chatId: id(98) }), item(7, 'waiting', { chatId: null })]
+    },
+    agents: [
+      pane(1, 'Ada', { state: 'working' }), pane(2, 'Ada', { paneKey: `structured-agent-session-${id(90)}:x` }), pane(20, 'Bo'), pane(77, 'Ada'),
+      pane(78, 'Ada', { kind: 'terminal', title: 'Shell' }), pane(79, 'Ada', { title: 'Look around' }), pane(80, 'Bo', { title: 'Tidy-up' }), pane(50, 'Ada'), agent(51)
+    ],
+    workers: [
+      worker(1, { creatorSessionId: id(1), assigneeSessionId: id(51) }),
+      worker(2, { creatorSessionId: id(2), assigneeSessionId: id(50), worktreeId: 'folder:Ada' }),
+      worker(3, { creatorSessionId: id(77), worktreeId: 'repo::/w/removed' }),
+      worker(4, { creatorSessionId: id(20), state: 'succeeded', liveness: 'exited', completedAt: ago(3) })
+    ]
+  }
+  const b = build(inputs)
+  const chats = b.bots.flatMap((bot) => bot.chats)
+  const cards = chats.flatMap((c) => [c, ...c.items, ...c.workers, ...c.items.flatMap((i) => i.workers)])
+  const listed = new Set(Object.entries(inputs.chatsByBot!).flatMap(([bot, rows]) => rows.map((c) => `${bot} ${c.id}`)))
+  const known = new Set(['folder:Ada', 'folder:Bo', 'ws-cart'])
+  for (const { id, open } of cards) {
+    if (open) assert.ok(open.kind === 'workspace' ? known.has(open.workspaceId) : listed.has(`${open.bot} ${open.chatId}`), id)
+  }
+  // Without a button: only the worker whose workspace is gone, and the one that runs on another server.
+  assert.deepEqual(cards.filter((c) => !c.open).map((c) => c.id).sort(), ['ctx_3', 'ctx_9'])
+  assert.deepEqual(chats.map((c) => c.id).sort(), [id(1), id(2), id(3), id(20), id(77), id(78), id(98), 'items:bo'].sort())
+  assert.equal(cards.length, 20)
+})
+
 test('Windows paths match whatever their slashes and case', () => {
   assert.equal(pathKey('C:\\Work\\Cart\\'), pathKey('c:/work/cart'))
   assert.notEqual(pathKey('/w/Cart'), pathKey('/w/cart'))

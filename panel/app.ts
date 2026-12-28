@@ -299,6 +299,18 @@ function showErrors(errors: string[]): void {
   el.textContent = errors.length ? `⚠ ${errors.slice(0, 3).join(' · ')}` : ''
 }
 
+const FAILED_MS = 15_000
+let failedTimer: ReturnType<typeof setTimeout> | undefined
+
+/** What a click could not do. It has a line of its own, because every refresh sets the board's. Null takes it away. */
+function showFailed(error: string | null): void {
+  clearTimeout(failedTimer)
+  $('failed').hidden = !error
+  $('failed-text').textContent = error ? `⚠ Open failed: ${error}` : ''
+  if (error) failedTimer = setTimeout(() => showFailed(null), FAILED_MS)
+}
+$('failed-close').addEventListener('click', () => showFailed(null))
+
 const dot = (s: Status) => `<span class="dot" data-s="${s}"></span>`
 const state = (s: Status, word: string) => `<span class="state" data-s="${s}">${esc(word)}</span>`
 const when = (at: number | null) => `<span class="when">${timeAgo(at, Date.now())}</span>`
@@ -308,6 +320,8 @@ const finished = (n: number) => (n ? `<p class="finished">${n} finished</p>` : '
 function tip(title: string, why: string, at: number | null): string {
   return esc(`${title} — ${why}${at ? ` · ${new Date(at).toLocaleString()}` : ''}`)
 }
+
+const HOME = "the bot's workspace"
 
 /** A line that opens something, or plain text when Orca has nothing to open. */
 function opener(key: string, open: OpenRequest | null, cls: string, title: string, inner: string): string {
@@ -365,7 +379,7 @@ function chatLine(chat: VisibleChat): string {
     `chat:${chat.id}`,
     chat.open,
     chat.quiet ? 'row quiet' : 'row',
-    tip(chat.title, chat.why, chat.at),
+    tip(chat.title, chat.why, chat.at) + (chat.open?.kind === 'workspace' ? `\nOpens ${HOME}` : ''),
     `${dot(chat.status)}<span class="body"><span class="line1"><span class="ttl">${esc(chat.title)}</span>` +
       `${state(chat.status, STATUS_LABEL[chat.status])}${when(chat.at)}</span>` +
       `${chat.preview && !chat.quiet && !talks.has(`chat:${chat.id}`) ? `<span class="preview">${esc(chat.preview)}</span>` : ''}</span>`
@@ -378,11 +392,14 @@ function chatBlock(chat: VisibleChat): string {
   return `<div class="chat"><div class="chat-line">${talkButton(`chat:${chat.id}`, chat.title)}${chatLine(chat)}${chatButton(`chat-open:${chat.id}`, chat.open)}</div>${talkSlot(`chat:${chat.id}`)}${inside ? `<div class="nest">${inside}</div>` : ''}</div>`
 }
 
+/** What the button for a chat says: one that Orca does not list has only its bot's workspace to open. */
+const openLabel = (open: OpenRequest) => (open.kind === 'workspace' ? `Open ${HOME}` : 'Open chat')
+
 /** The speech bubble: opens the chat. */
 function chatButton(key: string, open: OpenRequest | null): string {
   if (!open) return ''
   targets.set(key, open)
-  return `<button class="chat-open" data-key="${esc(key)}" data-act="open" title="Open chat" aria-label="Open chat"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h9A1.5 1.5 0 0 1 14 4v5.5a1.5 1.5 0 0 1-1.5 1.5H7.5L4.5 13.5V11h-1A1.5 1.5 0 0 1 2 9.5V4a1.5 1.5 0 0 1 1.5-1.5Z"/></svg></button>`
+  return `<button class="chat-open" data-key="${esc(key)}" data-act="open" title="${openLabel(open)}" aria-label="${openLabel(open)}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h9A1.5 1.5 0 0 1 14 4v5.5a1.5 1.5 0 0 1-1.5 1.5H7.5L4.5 13.5V11h-1A1.5 1.5 0 0 1 2 9.5V4a1.5 1.5 0 0 1 1.5-1.5Z"/></svg></button>`
 }
 
 function itemCard(item: ItemCard, chat: ChatCard): string {
@@ -390,7 +407,7 @@ function itemCard(item: ItemCard, chat: ChatCard): string {
     `item:${item.id}`,
     item.open,
     'item-title',
-    tip(`#${item.number} ${item.title}`, `opens “${chat.title}”`, item.at),
+    tip(`#${item.number} ${item.title}`, item.open?.kind === 'workspace' ? `opens ${HOME}` : `opens “${chat.title}”`, item.at),
     `<span>${esc(item.title)}</span>`
   )
   const note = item.ask
@@ -532,7 +549,8 @@ function createAsk(ask: { uid: string; event: string }, item: ItemCard): AskEntr
     sent: () => void refresh()
   })
   const card = createAskCard(reply, () => entry.item.note ?? '', () => {
-    if (entry.item.open) void open(entry.item.open)
+    const target = entry.item.open
+    return target && { label: openLabel(target), press: () => void open(target) }
   })
   const entry: AskEntry = { card, item, readFor: '', unfolded: 0 }
   return entry
@@ -671,10 +689,10 @@ list.addEventListener('focusout', (e) => (e.target as HTMLElement).closest('.ask
 async function open(target: OpenRequest): Promise<void> {
   try {
     const r = (await orca.plugin.request('open', target, { timeoutMs: 20_000 })) as OpenResult
-    if (!r.ok) showErrors([`Open failed: ${r.error}`])
-    else void refresh()
+    showFailed(r.ok ? null : r.error)
+    if (r.ok) void refresh()
   } catch (e: any) {
-    showErrors([`Open failed: ${e?.message ?? e}`])
+    showFailed(String(e?.message ?? e))
   }
 }
 
@@ -716,7 +734,7 @@ setInterval(() => {
 }, USAGE_MS)
 
 // Everything in the header, the errors and the list waits underneath, so filters and scrolling are as they were.
-const config = createConfig($('config'), $('config-open'), [document.querySelector<HTMLElement>('.top')!, $('errors'), list], orca.settings, (open) => {
+const config = createConfig($('config'), $('config-open'), [document.querySelector<HTMLElement>('.top')!, $('errors'), $('failed'), list], orca.settings, (open) => {
   // No answer may go out while its countdown is out of sight.
   if (open) undoAll()
   else loadMachine()

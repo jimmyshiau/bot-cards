@@ -48,6 +48,19 @@ test('a bot is the sum of its chats, its terminals and its workers, also those i
   assert.equal(usage.cy, undefined)
 })
 
+test("what Orca's own runs in a bot home use counts for the bot", () => {
+  const own = owners([], { agents: [agent(1, 'folder:a'), { ...agent(40, 'folder:a'), title: 'Look around' }, { ...agent(41, 'folder:a'), title: 'Tidy-up' }] })
+  const usage = read([place('folder:a', [chat(1, 10, 100), chat(40, 10, 30), chat(41, 10, 20)])], own)
+  assert.deepEqual([usage.ada.cpu, usage.ada.memory], [3, 150 * MB])
+  assert.deepEqual(usage.ada.parts.map((p) => p.name), ['Home', 'Look around', 'Tidy-up'])
+})
+
+test('a worker in the home of another bot counts for the bot that started it, an agent in a terminal for the home', () => {
+  const own = owners([worker(1, 50, { creatorSessionId: id(20) })], { agents: [agent(1, 'folder:a'), agent(20, 'folder:b'), agent(50, 'folder:a'), { ...agent(51, 'folder:a'), kind: 'terminal', title: 'Notes' }] })
+  const usage = read([place('folder:a', [chat(50, 1, 40), chat(51, 1, 7)])], own)
+  assert.deepEqual([usage.bo.parts.map((p) => p.name), usage.ada.parts.map((p) => p.name)], [['Task 1'], ['Notes']])
+})
+
 test('a session counts once: twice in the reading, or with several tasks from two bots', () => {
   const own = owners([worker(1, 50, { creatorSessionId: id(1) }), worker(2, 50, { creatorSessionId: id(20), followUpOf: 'ctx_1' }), worker(3, 2, { creatorSessionId: id(20) })])
   const usage = read([place('r::/w/x', [chat(50, 10, 100), chat(2, 10, 7)]), place('folder:a', [chat(50, 10, 100), chat(2, 10, 7)])], own)

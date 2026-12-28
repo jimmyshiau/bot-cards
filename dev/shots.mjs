@@ -1,5 +1,5 @@
 // Draws the panel in a headless Chrome with made-up data, checks clicks and keys, and saves PNGs.
-//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|parts|since|messages|messages2|lost|order|order2|wide|scrollbar|config]      CHROME=<path to a Chrome or Chromium binary>
+//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|parts|since|messages|messages2|lost|failed|order|order2|wide|scrollbar|config]      CHROME=<path to a Chrome or Chromium binary>
 // Needs Node 22.13 or newer. Development only; Orca never loads this file.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -31,7 +31,7 @@ window.orca={settings:{async get(){window.settingReads++;if(window.failSettings)
   if(name==='talk.get'){window.reads.push(input.session);if(window.failRead)throw new Error('down');return (await import('/src/talk.ts')).pickTalk(m.sampleTalk(input.session,window.more),()=>'客服小幫手')}
   if(name==='usage.get'){window.usageReads++;if(window.failUsage)throw new Error('down');return m.sampleUsage(start)}
   if(name==='machine.get'){window.machineReads++;if(window.failUsage)throw new Error('down');return m.sampleMachine(Date.now(),...window.busyNow)}
-  if(name==='open'){window.opened.push(input);return{ok:true}}
+  if(name==='open'){window.opened.push(input);if(window.failOpen==='throw')throw new Error('timed out');return window.failOpen?{ok:false,error:window.failOpen}:{ok:true}}
   const hue=[...input.name].reduce((n,c)=>n+c.codePointAt(0)*7,0)%360;
   return{src:null,color:'hsl('+hue+' 35% 32%)'}}}}</script>`
 
@@ -642,6 +642,59 @@ try {
       await js(`window.lost=null`)
       await wait(3500)
       check(`${width}px ${theme}: and it comes back by itself`, (await cards()) === before && !(await meta()).includes('not current') && (await lines()) === '' && !(await js(`document.querySelector('.old')`)), [await meta(), await lines()])
+    }
+  }
+  if (part('failed')) {
+    const NONE = 'Orca has no chat to open here.'
+    const line = (id) => js(`(()=>{const e=document.getElementById('${id}');return e.hidden?'':e.textContent.trim()})()`)
+    const boards = () => js('window.boards')
+    // Counts the board's refreshes.
+    const start = () => js(`window.boards=0;window.alter=(b)=>{window.boards++;if(window.boardError)b.errors.push(window.boardError)}`)
+    for (const [width, theme] of [[320, 'light'], [400, 'dark']]) {
+      await show(width, theme, null)
+      await start()
+      await js(`window.failOpen=${JSON.stringify(NONE)}`)
+      const since = Date.now()
+      await click('.row')
+      check(`${width}px ${theme}: a click that opens nothing says so`, (await line('failed')) === `⚠ Open failed: ${NONE}`, await line('failed'))
+      const fits = await js(`(()=>{const r=q=>document.querySelector(q).getBoundingClientRect(),b=r('#failed-close'),t=r('#failed-text');return t.right<=b.left&&b.right<=innerWidth&&b.height>=20&&document.getElementById('failed').offsetHeight<=48})()`)
+      check(`${width}px ${theme}: with a close button beside it`, fits)
+      if (folder) await shoot(`failed-${width}-${theme}.png`)
+      await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 2, mobile: false })
+      const before = await boards()
+      await js(`window.boardError='agents: down';push()`)
+      await wait(3500)
+      check(`${width}px ${theme}: it outlives refreshes, beside the board's own error`, (await boards()) >= before + 2 && (await line('failed')).endsWith(NONE) && (await line('errors')) === '⚠ agents: down', [before, await boards(), await line('failed'), await line('errors')])
+      await js(`window.boardError=null;push()`)
+      await wait(400)
+      check(`${width}px ${theme}: the board's error goes by itself, this one stays`, (await line('errors')) === '' && (await line('failed')).endsWith(NONE), [await line('errors'), await line('failed')])
+      if (width === 320) {
+        await wait(since + 14_000 - Date.now())
+        const late = await line('failed')
+        await wait(since + 16_500 - Date.now())
+        check('it goes after about 15 seconds', late.endsWith(NONE) && (await line('failed')) === '', [late, await line('failed')])
+        continue
+      }
+      await click('#failed-close')
+      check('the close button takes it away', (await line('failed')) === '')
+      await js(`window.failOpen='throw'`)
+      await click('.row')
+      check('an error without an answer shows the same way', (await line('failed')) === '⚠ Open failed: timed out', await line('failed'))
+      await js('window.failOpen=null')
+      await click('.row')
+      check('something that opens fine takes it away', (await line('failed')) === '', await line('failed'))
+      // A chat Orca does not list, with an item in it whose question cannot be read.
+      await js(`window.alter=(b)=>{const c=b.bots.find(x=>x.name==='Release').chats.find(x=>x.items.length);c.open=c.items[0].open={kind:'workspace',workspaceId:'folder:Release'};c.items[0].ask={uid:'none',event:'e0'}}`)
+      // Off the cards: they hold still while the pointer is on a question.
+      await mouse('mouseMoved', { x: 60, y: 20 })
+      await js('push()')
+      await wait(600)
+      const RELEASE = `[...document.querySelectorAll('.card')].find(e=>e.querySelector('.name').textContent==='Release')`
+      const says = await js(`(()=>{const c=[...${RELEASE}.querySelectorAll('.chat')].find(e=>e.querySelector('.item'));return [c.querySelector('.row').title.split('\\n').at(-1),c.querySelector('.item-title').title.includes("opens the bot's workspace"),...[...c.querySelectorAll('.chat-open')].map(e=>e.title+'|'+e.getAttribute('aria-label')),c.querySelector('[data-f="open"]')?.textContent].join(';')})()`)
+      const WORDS = "Open the bot's workspace"
+      check('a card without a chat in Orca says that it opens the workspace', says === `Opens the bot's workspace;true;${WORDS}|${WORDS};${WORDS}|${WORDS};${WORDS}`, says)
+      await js(`window.opened=[];${RELEASE}.querySelectorAll('.chat-open').forEach(e=>e.click())`)
+      check('and does so', (await js(`window.opened.map(o=>o.kind+' '+o.workspaceId).join()`)) === 'workspace folder:Release,workspace folder:Release', await js('window.opened'))
     }
   }
   if (part('since')) {

@@ -32,6 +32,21 @@ test('the speech bubble, a title and a chat line open the chat, closed or not', 
   assert.ok(isAllowed(calls[0]))
 })
 
+test('a chat or a workspace Orca does not have is told in plain words, and any other error as it came', async () => {
+  const chatId = '00000000-0000-4000-8000-000000000001'
+  const failing = (message: string) => ({ run: async () => Promise.reject(new Error(message)), hasBot: () => true, openWorkspace: async () => {} })
+  const said = async (message: string) => openTarget({ kind: 'bot-chat', bot: 'Ada', chatId }, failing(message) as any)
+  const none = `orca bot chats open: Ada has no chat ${chatId}. \`orca bot chats --bot Ada --all\` lists them.`
+  assert.deepEqual(await said(none), { ok: false, error: 'Orca has no chat to open here.' })
+  const gone = async (message: string) =>
+    openTarget({ kind: 'workspace', workspaceId: 'ws-1' }, { ...failing(''), openWorkspace: () => Promise.reject(new Error(message)) } as any)
+  for (const message of ['no workspace has this id', 'This window does not list that folder.']) {
+    assert.deepEqual(await gone(message), { ok: false, error: 'Orca has no workspace to open here.' })
+  }
+  assert.deepEqual(await gone("Orca's window is not available"), { ok: false, error: "Orca's window is not available" })
+  assert.deepEqual(await said('orca bot chats open: no readable answer'), { ok: false, error: 'orca bot chats open: no readable answer' })
+})
+
 const settled = () => new Promise((done) => setTimeout(done, 20))
 
 /** Runs `use` with the worker's timers counted instead of started. */

@@ -72,10 +72,15 @@ their levels, colors and look, how a Mac's memory is counted, how the GPU is rea
   becomes part of "N finished". An item that needs you keeps the newest finished worker of each workspace, at most 4
   older ones, so that you can get to what you have to review. A worker given follow-up tasks has one card, about its newest task.
 
-Agents no bot started are not shown, nor is a worker whose bot cannot be found.
+Agents no bot started are not shown, nor is a worker whose bot cannot be found. Orca's own background runs in a bot's
+home, "Look around" and "Tidy-up", are not chats and are not shown either; their CPU and memory count for the bot.
+A worker that runs in a bot's home has only its worker card.
 
 Click a chat to open it, an item's title or its speech bubble to open its chat, a worker to open its
-workspace. A chat line has the same bubble while you point at it or focus it.
+workspace. A chat line has the same bubble while you point at it or focus it. For what Orca does not list as a chat, the
+click opens the bot's workspace instead, and the tooltip says so: a chat started a moment ago, an agent in a terminal in
+the bot's home, or an item whose chat is gone. If something cannot be opened, a line at the
+top says why. It goes when you close it, when you open something else, or after 15 seconds.
 
 ## Messages
 

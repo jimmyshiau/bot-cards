@@ -2,6 +2,9 @@
 import type { RunOrca } from './cli'
 import type { OpenRequest, OpenResult } from './protocol'
 
+/** Orca's words for a chat or a workspace that is gone. They hold ids, or a command to type. */
+const GONE = { 'bot-chat': / has no chat /, workspace: /^no workspace has this id|does not list that folder/ }
+
 export type Openers = {
   run: RunOrca
   hasBot: (name: string) => boolean
@@ -22,6 +25,7 @@ export async function openTarget(req: OpenRequest, { run, hasBot, openWorkspace 
     }
     return { ok: false, error: 'nothing to open' }
   } catch (e) {
-    return { ok: false, error: (e as Error).message }
+    const { message } = e as Error
+    return { ok: false, error: GONE[req.kind]?.test(message) ? `Orca has no ${req.kind === 'workspace' ? 'workspace' : 'chat'} to open here.` : message }
   }
 }
