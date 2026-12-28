@@ -407,7 +407,7 @@ function itemCard(item: ItemCard, chat: ChatCard): string {
     `item:${item.id}`,
     item.open,
     'item-title',
-    tip(`#${item.number} ${item.title}`, item.open?.kind === 'workspace' ? `opens ${HOME}` : `opens “${chat.title}”`, item.at),
+    tip(`#${item.number} ${item.title}`, `${item.open?.kind === 'workspace' ? `opens ${HOME}` : `opens “${chat.title}”`}${item.madeIn ? `, made in “${item.madeIn}”` : ''}`, item.at),
     `<span>${esc(item.title)}</span>`
   )
   const note = item.ask

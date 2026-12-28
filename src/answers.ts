@@ -62,7 +62,12 @@ export function pickAsk(item: any, events: any[]): Read {
   const chatId = String(obj(asked.actor).chatId ?? '')
   ask.chatId = UUID.test(chatId) ? chatId : null
   if (!exact || !ask.chatId) return { ask, block: 'unreadable' }
-  return { ask, block: ask.chatId === obj(item.chat).id ? null : 'moved' }
+  // An answer goes to the chat that asked, also when another chat of the bot made the item. Orca does the same, except
+  // after the item was handed to a bot: then it is the item's own chat that has to act.
+  const [asker, owner] = [obj(asked.actor).botId, obj(item.owner).botId]
+  const handedOver = events.slice(events.indexOf(asked)).some((e) => e?.kind === 'reassigned' && obj(obj(e.data).to).kind === 'bot')
+  const elsewhere = ask.chatId !== obj(item.chat).id && (handedOver || (!!asker && !!owner && asker !== owner))
+  return { ask, block: elsewhere ? 'moved' : null }
 }
 
 const which = (questions: AskQuestion[], q: number) => (questions.length > 1 ? `question ${q + 1} of ${questions.length}` : 'question')

@@ -22,6 +22,8 @@ function story() {
     items: [] as Array<{ n: number; event: string; at: number; status: string }>,
     calls: [] as string[],
     failRead: false,
+    /** The chat that made the items, when it is not the one that asks. */
+    madeIn: CHAT,
     /** Orca writes down what a chat was asked a moment after its turn began. */
     late: false
   }
@@ -31,13 +33,16 @@ function story() {
     const line = args.join(' ')
     if (line === 'bot list') return { bots: [{ id: 'ada', name: 'Ada' }] }
     if (line === 'agent list') return { agents: [{ orcaSessionId: CHAT, state: s.state, worktreeId: 'folder:ada', workspace: 'Ada', updatedAt: s.at }] }
-    if (line.startsWith('bot chats')) return { chats: [{ id: CHAT, title: 'Home', home: true, lastActivityAt: s.at, lastAsked: s.asked.slice(0, 200) }] }
+    if (line.startsWith('bot chats')) {
+      const other = s.madeIn === CHAT ? [] : [{ id: s.madeIn, title: 'Plans', lastActivityAt: T0 - 90_000_000, lastAsked: 'Plan the year' }]
+      return { chats: [{ id: CHAT, title: 'Home', home: true, lastActivityAt: s.at, lastAsked: s.asked.slice(0, 200) }, ...other] }
+    }
     if (line.startsWith('agent read')) {
       if (s.failRead) throw new Error('down')
       return { entries: s.talk.map((text) => ({ kind: 'message', role: 'user', text })) }
     }
     if (line.startsWith('bot item list')) {
-      return { items: s.items.map(({ n, event, at, status }) => ({ uid: uid(n), number: n, title: `Item ${n}`, status, chat: { id: CHAT }, lastActivityAt: at, question: { eventId: event, text: 'Ship it?' } })) }
+      return { items: s.items.map(({ n, event, at, status }) => ({ uid: uid(n), number: n, title: `Item ${n}`, status, chat: { id: s.madeIn }, lastActivityAt: at, question: { eventId: event, text: 'Ship it?', asked: { actor: { kind: 'bot', botId: 'ada', chatId: CHAT }, at } } })) }
     }
     if (line.startsWith('orchestration worker-list')) return { workers: [] }
     throw new Error(`unexpected: ${line}`)
@@ -113,6 +118,22 @@ test('a message folds the older question: Working while the chat replies, then N
   assert.deepEqual([countStatuses(after).working, countStatuses(after)['needs-you']], [0, 1])
   assert.equal(after.bots[0].chats[0].items[0].note, 'Ship it?')
   assert.deepEqual(looks(await t.item()), OVER, 'and stays so')
+})
+
+test('a question folds the same when another chat made its item', async () => {
+  const t = story()
+  t.s.madeIn = '00000000-0000-4000-8000-000000000002'
+  await t.board()
+  t.turn('Plan the next one')
+  t.ask()
+  await t.board()
+  t.end()
+  assert.deepEqual(looks(await t.item()), OPEN)
+  t.turn('Let us talk about the date first')
+  assert.deepEqual(looks(await t.item()), REPLYING)
+  t.end()
+  assert.deepEqual(looks(await t.item()), OVER)
+  assert.equal((await t.item()).madeIn, 'Plans')
 })
 
 test('a new question, or any change to the item, opens the card', async () => {

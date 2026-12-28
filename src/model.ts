@@ -85,9 +85,13 @@ export type RawItem = {
   question: string | null
   /** The event that asked it. */
   questionEvent: string | null
+  /** The chat that asked it. */
+  askedBy?: string | null
   /** What it waits for, for Waiting. */
   waitFor: string | null
+  /** The chat that made it. It stays the same when another chat takes the item over. */
   chatId: string | null
+  chatTitle?: string | null
   lastActivityAt: number | null
   /** Its worker (dispatch) links. */
   links: RawItemLink[]
@@ -324,13 +328,17 @@ function viewWorker(ctx: Ctx, w: RawWorker, current: boolean): WorkerView {
   return { phase, card: card('idle', 'Stopped', endedAt) }
 }
 
-/** Follows who started whom up to a bot's chat. */
-function chatThatStarted(ctx: Ctx, worker: RawWorker): string | null {
+/** Was its Dispatch record read? Until then nothing is known about who started it. */
+const isKnown = (w: RawWorker): boolean => w.startedAt !== undefined || w.creatorSessionId !== undefined
+
+/** Follows who started whom up to a bot's chat. Undefined: that takes a Dispatch that is still to be read. */
+function chatThatStarted(ctx: Ctx, worker: RawWorker): string | null | undefined {
   const { byDispatch, bySession } = ctx
   const seen = new Set<string>()
   let w: RawWorker | undefined = worker
   while (w && !seen.has(w.dispatchId)) {
     seen.add(w.dispatchId)
+    if (!isKnown(w)) return undefined
     const session: string | null = w.creatorSessionId ?? null
     if (session && ctx.botByChat.has(session)) return session
     w = (w.creatorDispatchId ? byDispatch.get(w.creatorDispatchId) : undefined) ?? (session ? bySession.get(session) : undefined)
@@ -398,7 +406,7 @@ function placeUnlisted(into: Placed, link: RawItemLink, seen: WorkerCard | null)
 export const askedBefore = (item: RawItem, at: number): boolean =>
   item.status === 'needs_you' && !!item.uid && !!item.questionEvent && item.lastActivityAt !== null && item.lastActivityAt < at
 
-function itemCard(item: RawItem, key: string, placed: Placed, chatReplying: boolean, wrote: Since | undefined, open: OpenRequest | null): ItemCard {
+function itemCard(item: RawItem, key: string, placed: Placed, chatReplying: boolean, wrote: Since | undefined, open: OpenRequest | null, madeIn: string | null): ItemCard {
   if (item.status === 'needs_you') keepForReview(placed)
   const since = wrote && askedBefore(item, wrote.at) ? { at: wrote.at, replying: wrote.replying && chatReplying } : null
   const status: Status =
@@ -420,6 +428,7 @@ function itemCard(item: RawItem, key: string, placed: Placed, chatReplying: bool
     status,
     word: since?.replying ? 'Working' : ITEM_WORD[item.status] ?? clean(item.status.replace(/_/g, ' ')) ?? 'Open',
     at: item.lastActivityAt,
+    madeIn,
     note,
     ask: item.status === 'needs_you' && item.uid && item.questionEvent ? { uid: item.uid, event: item.questionEvent } : null,
     since,
@@ -588,10 +597,32 @@ export function buildBoard(inputs: BoardInputs): Board {
     }
   }
 
+  // The workers of each item: those it links, and those started for it.
+  const workersOf = new Map<Item, RawWorker[]>()
+  for (const w of byDispatch.values()) {
+    const item = itemOf(w)
+    for (const one of new Set([...(byLink.get(w.dispatchId) ?? []), ...(item ? [item] : [])])) workersOf.set(one, [...(workersOf.get(one) ?? []), w])
+  }
+  /** The chat that works on an item: the one that asked its open question, else the one that started its newest worker. */
+  const workedOnIn = (item: Item, isOpen: (chat: string) => boolean): string | null => {
+    const { status, askedBy } = item.raw
+    if (status === 'needs_you' && askedBy && isOpen(askedBy)) return askedBy
+    const workers = [...(workersOf.get(item) ?? [])].sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))
+    for (const w of workers) {
+      const chat = chatThatStarted(ctx, w)
+      // One that is still to be looked up does not count yet, so the item stays where the others put it.
+      if (chat !== undefined) return chat && isOpen(chat) ? chat : null
+    }
+    return null
+  }
+
   const bots = inputs.bots.map((bot): BotCard => {
     const chats = [...(inputs.chatsByBot[bot.name] ?? [])]
     const ids = new Set(chats.map((c) => c.id))
     const listed = new Set(ids)
+    const openChats = new Set(chats.filter((c) => !c.closed).map((c) => c.id))
+    const nameOf = (chat: RawChat): string => (chat.home ? 'Home' : (clean(chat.title, 160) ?? 'New chat'))
+    const names = new Map(chats.map((c) => [c.id, nameOf(c)]))
     // For what Orca has no chat to open: the bot's own workspace, if Orca lists that.
     const home = openWorkspace([...ctx.botByFolder].flatMap(([folder, owner]) => (owner.id === bot.id && ctx.workspaceById.get(folder)) || [])[0])
     // Agents in the bot's home that `bot chats` does not list: a chat started a moment ago, or an agent in a terminal.
@@ -603,8 +634,12 @@ export function buildBoard(inputs: BoardInputs): Board {
     }
     const itemsByChat = new Map<string, Item[]>()
     const homeId = chats.find((c) => c.home && !c.closed)?.id ?? chats.find((c) => c.home)?.id ?? null
+    /** Items drawn where their chat would be if Orca still listed it. */
+    const gone = new Set<Item>()
     for (const item of itemsByBot.get(bot.id) ?? []) {
-      let id = item.raw.chatId && ids.has(item.raw.chatId) ? item.raw.chatId : homeId
+      const worksOnIt = workedOnIn(item, (chat) => openChats.has(chat))
+      if (!worksOnIt && item.raw.chatId && !listed.has(item.raw.chatId)) gone.add(item)
+      let id = worksOnIt ?? (item.raw.chatId && ids.has(item.raw.chatId) ? item.raw.chatId : homeId)
       if (!id) {
         // An item whose chat Orca does not list still has to show somewhere.
         id = item.raw.chatId ?? `items:${bot.id}`
@@ -625,8 +660,9 @@ export function buildBoard(inputs: BoardInputs): Board {
       const open: OpenRequest | null = listed.has(chat.id) ? { kind: 'bot-chat', bot: bot.name, chatId: chat.id } : home
       const items = chatItems
         .map((i) => {
-          const gone = i.raw.chatId && !listed.has(i.raw.chatId)
-          return itemCard(i.raw, i.key, i.placed, agent?.state === 'working', inputs.since?.[chat.id], gone ? home : open)
+          const { chatId, chatTitle } = i.raw
+          const madeIn = chatId && chatId !== chat.id ? (names.get(chatId) ?? clean(chatTitle, 160)) : null
+          return itemCard(i.raw, i.key, i.placed, agent?.state === 'working', inputs.since?.[chat.id], gone.has(i) ? home : open, madeIn)
         })
         .sort(newest)
       const workers = placed.workers.sort(newest)
@@ -637,7 +673,7 @@ export function buildBoard(inputs: BoardInputs): Board {
       ])
       cards.push({
         id: chat.id,
-        title: chat.home ? 'Home' : (clean(chat.title, 160) ?? 'New chat'),
+        title: nameOf(chat),
         status,
         why: whyOf(own, status, items, workers),
         at,

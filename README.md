@@ -64,8 +64,10 @@ their levels, colors and look, how a Mac's memory is counted, how the GPU is rea
   the workers it started, with everything those run. CPU is the share of the whole machine. The tooltip lists each
   chat and worker. A worker that runs in a terminal outside the bot's home is not included: Orca does not say whose
   terminal it is.
-- **Items** keep their own status word. Every open item shows, also when its chat is closed; one without a chat
-  sits under Home. A waiting one shows what it waits for, one that needs you shows the
+- **Items** keep their own status word. An item is under the chat that works on it: the one that asked its open question,
+  else the one that started its newest worker, else the one that made it. The first two only while that chat is open. If
+  it is not the one that made it, the tooltip of the item's title names that one too. Every open item shows, also when
+  its chat is closed; one without a chat sits under Home. A waiting one shows what it waits for, one that needs you shows the
   question.
 - **Workers** sit in the item they are linked to (or were started for), else under the chat that started
   them. A worker started by a worker goes under the same chat. 30 minutes after it ends, a worker's card
@@ -107,11 +109,12 @@ name, as the words you chose or typed plus one line that names the item and the 
   you have not answered yet. The card then shows what was sent, and what is left open can still be answered. No question
   is sent twice.
 - Every answer waits 3 seconds, with Undo. Hiding or closing the panel in that time sends nothing.
+- It goes to the chat that asked and to no other, also when another chat of the bot made the item.
 - Right before sending, the item is read again. If the question changed, was answered, or its chat closed,
   nothing is sent and the card shows the new state.
 - An answer is sent once. If Orca does not confirm it, the card says it may have been sent and offers
   "Open chat", and "Try again" when Orca can repeat that same send without sending it twice.
-- Only "Open chat" is offered when the chat is closed, the question was asked in another chat, or it cannot
+- Only "Open chat" is offered when the chat is closed, the item was handed over after the question, or it cannot
   be read exactly. Permission prompts, and chats that wait without an item, are answered in the chat.
 
 ![One of three questions answered, made-up data](docs/parts-400-dark.png)

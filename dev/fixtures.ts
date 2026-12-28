@@ -14,9 +14,14 @@ export function lostBoard(now: number, knows: boolean): Board {
   return buildBoard({ ...inputs, bots: knows ? inputs.bots : [], errors: [LOST], old: { since: knows ? now - 180_000 : null } })
 }
 
-/** `messages`: chats, by number, that a message came into half a minute ago, and whether they are still on it. */
-export function sampleBoard(now: number, messages: Record<number, 'replying' | 'over'> = {}): Board {
+/** `taken`: another chat started the newest worker of item 41, and another one asked the question of item 12.
+ * `messages`: chats, by number, that a message came into half a minute ago, and whether they are still on it. */
+export function sampleBoard(now: number, messages: Record<number, 'replying' | 'over'> = {}, taken = false): Board {
   const inputs = sampleInputs(now)
+  if (taken) {
+    inputs.workers.find((w) => w.dispatchId === 'w1')!.creatorSessionId = id(2)
+    inputs.itemsByBot.Release[0].askedBy = id(21)
+  }
   const at = now - 30_000
   for (const [n, state] of Object.entries(messages)) {
     inputs.since = { ...inputs.since, [id(Number(n))]: { at, replying: state === 'replying' } }

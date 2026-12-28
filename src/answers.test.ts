@@ -350,10 +350,27 @@ test('an item already answered or closed sends nothing', async () => {
   }
 })
 
+test('an answer goes to the chat that asked, and only there, also when another chat made the item', async () => {
+  const o = fake()
+  o.item.chat = { id: REQUEST }
+  o.item.owner = { botId: 'ada' }
+  o.asked.actor.botId = 'ada'
+  const { reply, at, wait } = await ready(o)
+  assert.equal(at.block, null)
+  reply.pick(0, 0)
+  await wait()
+  assert.equal(at.phase, 'sent')
+  assert.deepEqual(o.sends.map((s) => s[3]), [`orca_session_id:${CHAT}`])
+})
+
 test('no buttons when the chat closed, the item moved, or the question is not exact', async () => {
   const cases: Array<[string, (o: ReturnType<typeof fake>) => unknown]> = [
     ['closed', (o) => (o.closed = true)],
-    ['moved', (o) => (o.item.chat = { id: REQUEST })],
+    // Handed to another bot, and handed on and back again.
+    ['moved', (o) => Object.assign(o.item, { chat: { id: REQUEST }, owner: { botId: 'bo' } }) && (o.asked.actor.botId = 'ada')],
+    ['moved', (o) => (o.item.chat = { id: REQUEST }) && o.later.push({ id: 'e32', kind: 'reassigned', actor: { kind: 'owner' }, data: { to: { kind: 'bot' } } })],
+    // Made elsewhere, and the chat that asked is gone.
+    ['closed', (o) => (o.item.chat = { id: REQUEST }) && (o.closed = true)],
     ['unreadable', (o) => (o.asked.data.ask.questions = [{ prompt: 'A\u202eB', options: [] }])],
     ['unreadable', (o) => (o.asked.data.ask.questions = [])],
     ['unreadable', (o) => delete o.asked.actor.chatId]

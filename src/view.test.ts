@@ -77,7 +77,7 @@ const ALL = { ...mergePrefs(null), filters: [] as Status[] }
 const RANKED: Status[] = ['needs-you', 'working', 'failed', 'done', 'waiting', 'idle']
 const talk = (session: string | null = null) => ({ session, busy: false, rev: '' })
 const aWorker = (id: string, status: Status, at = 0): WorkerCard => ({ id, title: id, workspace: null, status, word: '', at, open: null, talk: talk() })
-const anItem = (id: string, status: Status, at = 0, workers: WorkerCard[] = []): ItemCard => ({ id, number: 1, title: id, status, word: '', at, note: null, ask: null, since: null, workers, finished: 0, open: null })
+const anItem = (id: string, status: Status, at = 0, workers: WorkerCard[] = []): ItemCard => ({ id, number: 1, title: id, status, word: '', at, madeIn: null, note: null, ask: null, since: null, workers, finished: 0, open: null })
 const aChat = (id: string, status: Status, at = 0, more: Partial<ChatCard> = {}): ChatCard => ({ ...chat(id, status), at, ...more })
 const aBot = (id: string, chats: ChatCard[], at = 0, name = id): BotCard => ({ id, name, paused: false, status: 'idle', chats, at })
 const aBoard = (...bots: BotCard[]): Board => ({ at: 0, bots, errors: [] })

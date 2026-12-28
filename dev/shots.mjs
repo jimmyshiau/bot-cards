@@ -1,5 +1,5 @@
 // Draws the panel in a headless Chrome with made-up data, checks clicks and keys, and saves PNGs.
-//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|parts|since|messages|messages2|lost|failed|order|order2|wide|scrollbar|config]      CHROME=<path to a Chrome or Chromium binary>
+//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|parts|since|messages|messages2|lost|failed|taken|order|order2|wide|scrollbar|config]      CHROME=<path to a Chrome or Chromium binary>
 // Needs Node 22.13 or newer. Development only; Orca never loads this file.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -25,7 +25,7 @@ const stub = (theme) => `<style>:root{${Object.entries(THEMES[theme]).map(([k, v
 const data=import('/dev/fixtures.ts');const start=Date.now();window.shift=0;
 window.orca={settings:{async get(){window.settingReads++;if(window.failSettings)throw new Error('down');return{...window.saved}},async set(k,v){if(window.failSave)throw new Error('refused');window.saved[k]=v;window.heard.forEach(f=>f({key:k}))},onDidChange(f){window.heard.push(f);return{dispose(){}}}},plugin:{on(_,f){window.push=f},async request(name,input){
   const m=await data;
-  if(name==='board.get'){if(window.lost)return m.lostBoard(start,window.lost==='known');const b=m.sampleBoard(start,window.messages);if(window.shift){b.bots.unshift({...b.bots[3],id:'new',name:'New bot'})}window.alter?.(b);return b}
+  if(name==='board.get'){if(window.lost)return m.lostBoard(start,window.lost==='known');const b=m.sampleBoard(start,window.messages,window.taken);if(window.shift){b.bots.unshift({...b.bots[3],id:'new',name:'New bot'})}window.alter?.(b);return b}
   if(name==='ask.get'){const a=structuredClone(m.sampleAsks[input.uid]);return{...a,given:window.given[input.uid]??a.ask.questions.map(()=>null)}}
   if(name==='ask.answer'){window.answered.push(input);const v=await import('/src/view.ts');const qs=m.sampleAsks[input.uid].ask.questions;const said=v.saidBy(qs,input.picks);const g=window.given[input.uid]??=qs.map(()=>null);said.forEach((s,q)=>{if(s)g[q]={state:'sent',said:s}});return{result:'sent',given:structuredClone(g),canRetry:false}}
   if(name==='talk.get'){window.reads.push(input.session);if(window.failRead)throw new Error('down');return (await import('/src/talk.ts')).pickTalk(m.sampleTalk(input.session,window.more),()=>'客服小幫手')}
@@ -696,6 +696,47 @@ try {
       await js(`window.opened=[];${RELEASE}.querySelectorAll('.chat-open').forEach(e=>e.click())`)
       check('and does so', (await js(`window.opened.map(o=>o.kind+' '+o.workspaceId).join()`)) === 'workspace folder:Release,workspace folder:Release', await js('window.opened'))
     }
+  }
+  if (part('taken')) {
+    const at = (n) => js(`(()=>{const i=[...document.querySelectorAll('.item')].filter(e=>e.querySelector('[data-key$="#${n}"]'));return i.length+'|'+i[0]?.closest('.chat').querySelector('.ttl').textContent})()`)
+    const typed = () => js(`document.querySelector('${MANY} [data-f^="type"]')?.value`)
+    const PHOTO = 'Photo upload is slow on older phones'
+    await show(400, 'dark', null)
+    const waits = () => js(`document.querySelector('.chip[data-s="waiting"] .n').textContent`)
+    const before = [await at(41), await at(12), await waits()]
+    await js('window.taken=true;push()')
+    await wait(500)
+    check('an item another chat took over is drawn there, once', before.join() === '1|Home,1|Home,4' && (await at(41)) === `1|${PHOTO}` && (await waits()) === '4', [before, await at(41), await waits()])
+    const tip = await js(`document.querySelector('.item-title[data-key$="#41"]').title`)
+    check('its tooltip says where it opens and where it was made', tip.includes(`opens “${PHOTO}”, made in “Home”`), tip)
+    check('others say nothing more', !(await js(`document.querySelector('.item-title[data-key$="#42"]').title`)).includes('made in'))
+    if (folder) await shoot('taken-400-dark.png')
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 400, height: 900, deviceScaleFactor: 2, mobile: false })
+    await js('window.opened=[]')
+    await click('.item-title[data-key$="#41"]')
+    await click('.chat-open[data-key$="#41"]')
+    check('its title and its Open chat ask for the chat that works on it', (await js(`window.opened.map(o=>o.bot+' '+o.chatId.slice(-2)).join()`)) === 'Harbor 02,Harbor 02', await js('window.opened'))
+    check('a question is under the chat that asked it', (await at(12)) === '1|Nightly build', await at(12))
+
+    // The chat that asked becomes another one while the owner types, and while an answer counts down.
+    await show(400, 'dark', null)
+    await click(`${MANY} [data-f^="other"]`)
+    await cdp('Input.insertText', { text: 'Only Kim' })
+    await js('window.taken=true;push()')
+    await wait(500)
+    check('it does not move under someone who types', (await at(12)) === '1|Home' && (await typed()) === 'Only Kim', [await at(12), await typed()])
+    await js('document.activeElement.blur()')
+    await mouse('mouseMoved', { x: 60, y: 20 })
+    await js('push()')
+    await wait(500)
+    check('and takes the words along afterwards', (await at(12)) === '1|Nightly build' && (await typed()) === 'Only Kim', [await at(12), await typed()])
+    await click(`${MANY} [data-f="send"]`)
+    await mouse('mouseMoved', { x: 60, y: 20 })
+    await js('window.taken=false;push()')
+    await wait(800)
+    check('nor while an answer counts down', (await at(12)) === '1|Nightly build' && (await phase(MANY)) === 'pending', [await at(12), await phase(MANY)])
+    await wait(3500)
+    check('which then goes out once', (await sent()) === 1, await sent())
   }
   if (part('since')) {
     const FOLD = (n) => `[data-key$="#${n}"].asked`

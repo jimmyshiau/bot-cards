@@ -102,13 +102,102 @@ test('a worker sits under the item that links it, and nowhere else', () => {
   assert.deepEqual(card.open, { kind: 'workspace', workspaceId: 'ws-cart' })
 })
 
-test('an item sits under its own chat even when another chat started its worker', () => {
+/** Which chat of Ada has item 1, and what its button opens. */
+const placeOf = (b: Board) => {
+  const found = b.bots.flatMap((x) => x.chats).filter((c) => c.items.some((i) => i.number === 1))
+  assert.equal(found.length, 1)
+  const card = found[0].items.find((i) => i.number === 1)!
+  return { chat: found[0].id, opens: card.open?.kind === 'bot-chat' ? card.open.chatId : null, madeIn: card.madeIn, card }
+}
+
+test('an item goes under the chat that started its newest worker, with its workers, status and button', () => {
   const b = build({
-    itemsByBot: { Ada: [item(1, 'in_progress', { chatId: id(2), links: [link(1)] })] },
-    workers: [worker(1, { creatorSessionId: id(1) })]
+    itemsByBot: { Ada: [item(1, 'in_progress', { links: [link(1), link(2), link(3, 'completed')] })] },
+    workers: [
+      worker(2, { creatorSessionId: id(2), startedAt: ago(5) }),
+      worker(1, { creatorSessionId: id(1), startedAt: ago(90) }),
+      worker(3, { creatorSessionId: id(1), startedAt: ago(200), completedAt: ago(190), state: 'succeeded', liveness: 'exited' })
+    ]
   })
-  assert.equal(chatOf(b, 2)!.items[0].workers.length, 1)
-  assert.equal(chatOf(b, 1)!.workers.length, 0)
+  const { chat, opens, madeIn, card } = placeOf(b)
+  assert.deepEqual([chat, opens, madeIn], [id(2), id(2), 'Home'])
+  assert.deepEqual([card.workers.length, card.finished, card.status], [2, 1, 'working'])
+  assert.deepEqual([chatOf(b, 2)!.status, chatOf(b, 1)!.status, chatOf(b, 1)!.items.length], ['working', 'idle', 0])
+  assert.deepEqual(chatOf(b, 1)!.workers, [])
+})
+
+test('the starter is followed up through a worker, and a worker started for the item counts too', () => {
+  const agents = [...panes, agent(50)]
+  const top = worker(1, { creatorSessionId: id(2), assigneeSessionId: id(50), startedAt: ago(30) })
+  const below = worker(2, { creatorSessionId: id(50), creatorDispatchId: 'ctx_1', startedAt: ago(5) })
+  assert.equal(placeOf(build({ agents, itemsByBot: { Ada: [item(1, 'in_progress', { links: [link(2)] })] }, workers: [below, top] })).chat, id(2))
+  const started = worker(3, { creatorSessionId: id(2), originItemUid: 'uid-1' })
+  assert.equal(placeOf(build({ itemsByBot: { Ada: [item(1, 'in_progress')] }, workers: [started] })).chat, id(2))
+})
+
+test('without an open chat of the bot that started the newest worker, an item stays under its own', () => {
+  const place = (over: Partial<RawWorker> | null, more: Partial<BoardInputs> = {}) =>
+    placeOf(build({ itemsByBot: { Ada: [item(1, 'in_progress', { links: [link(1), link(2)] })] }, workers: over ? [worker(1, { startedAt: ago(5), ...over }), worker(2, { creatorSessionId: id(2), startedAt: ago(50) })] : [], ...more }))
+  const own = (p: ReturnType<typeof placeOf>) => assert.deepEqual([p.chat, p.opens, p.madeIn], [id(1), id(1), null])
+  own(place(null))
+  // Not known, closed, another bot's, and not listed: the older worker does not decide then.
+  own(place({ creatorSessionId: null }))
+  own(place({ creatorSessionId: id(99) }))
+  own(place({ creatorSessionId: id(3) }))
+  own(place({ creatorSessionId: id(20) }))
+  own(place({ creatorSessionId: id(77) }, { agents: [...panes, pane(77, 'Ada')] }))
+})
+
+test('a worker that is not looked up yet moves nothing', () => {
+  const known = worker(1, { creatorSessionId: id(2), startedAt: ago(50) })
+  const place = (...workers: RawWorker[]) =>
+    placeOf(build({ itemsByBot: { Ada: [item(1, 'in_progress', { links: [link(1), link(2), link(3)] })] }, workers })).chat
+  const pending: RawWorker = { dispatchId: 'ctx_2', state: 'ready', liveness: 'live', worktreeId: 'repo::/w/cart' }
+  assert.equal(place(pending), id(1))
+  assert.equal(place(pending, known), id(2))
+  // Its own starter is a worker that is not looked up yet.
+  assert.equal(place(worker(3, { creatorDispatchId: 'ctx_2', creatorSessionId: null, startedAt: ago(3) }), pending, known), id(2))
+  assert.equal(place({ ...pending, creatorSessionId: id(1), startedAt: ago(1) }, known), id(1))
+})
+
+test('a question puts its item under the chat that asked it, before any worker', () => {
+  const place = (askedBy: string | null, status = 'needs_you', chatId: string | null = id(1)) =>
+    placeOf(
+      build({
+        chatsByBot: { Ada: [chat(1, { home: true }), chat(2), chat(3, { closed: true }), chat(4)], Bo: [chat(20, { home: true })] },
+        itemsByBot: { Ada: [item(1, status, { chatId, chatTitle: 'Old plans', askedBy, question: 'Which one?', questionEvent: 'e9', links: [link(1)] })] },
+        workers: [worker(1, { creatorSessionId: id(4) })]
+      })
+    )
+  assert.deepEqual([place(id(2)).chat, place(id(2)).opens, place(id(2)).madeIn], [id(2), id(2), 'Home'])
+  assert.equal(place(id(1)).chat, id(1))
+  // Closed, another bot's, or not said: the worker decides.
+  for (const askedBy of [id(3), id(20), id(99), null]) assert.equal(place(askedBy).chat, id(4))
+  assert.equal(place(id(2), 'in_progress').chat, id(4))
+  // The chat that made it is gone: Orca still has its name.
+  assert.deepEqual([place(id(2), 'needs_you', id(99)).opens, place(id(2), 'needs_you', id(99)).madeIn], [id(2), 'Old plans'])
+})
+
+test('a question folds by the messages of the chat its item is under', () => {
+  const since = (n: number) => ({ [id(n)]: { at: ago(1), replying: false } })
+  const fold = (n: number) =>
+    placeOf(build({ itemsByBot: { Ada: [item(1, 'needs_you', { askedBy: id(2), question: 'Which one?', questionEvent: 'e9' })] }, since: since(n) })).card.since
+  assert.equal(fold(1), null)
+  assert.deepEqual(fold(2), { at: ago(1), replying: false })
+})
+
+test('an item under another chat counts once, and the filters go by that chat', () => {
+  const make = (creator: number) =>
+    build({
+      itemsByBot: { Ada: [item(1, 'waiting', { links: [link(1)] })] },
+      workers: [worker(1, { creatorSessionId: id(creator), state: 'succeeded', liveness: 'exited', completedAt: ago(5) })]
+    })
+  for (const n of [1, 2]) {
+    const b = make(n)
+    assert.equal(countStatuses(b).waiting, 1)
+    assert.deepEqual(visibleBots(b, { ...mergePrefs(null), filters: ['waiting'] }).flatMap((x) => x.chats).map((c) => [c.id, c.items.length]), [[id(n), 1]])
+    assert.deepEqual(visibleBots(b, { ...mergePrefs(null), filters: ['done'] }).flatMap((x) => x.chats).map((c) => c.id), [id(n)])
+  }
 })
 
 test('a worker two items link shows once, under the one in progress', () => {
@@ -139,7 +228,7 @@ test('a worker started for an item goes there before the item links it', () => {
     itemsByBot: { Ada: [item(4, 'in_progress')] },
     workers: [worker(1, { creatorSessionId: id(2), originItemUid: 'uid-4' })]
   })
-  assert.equal(chatOf(b, 1)!.items[0].workers.length, 1)
+  assert.equal(chatOf(b, 2)!.items[0].workers.length, 1)
 })
 
 test('a worker with no item sits right under the chat that started it', () => {

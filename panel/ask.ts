@@ -6,7 +6,7 @@ import { UNDO_MS, type Reply } from '../src/reply'
 const SETTLE_MS = 400
 const BLOCKED: Record<AskBlock, string> = {
   closed: 'The chat that asked is closed.',
-  moved: 'This question was asked in another chat.',
+  moved: 'This item was handed over after the question was asked.',
   unreadable: 'This question cannot be answered here.'
 }
 

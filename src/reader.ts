@@ -50,6 +50,7 @@ const list = (value: unknown): any[] => (Array.isArray(value) ? value : [])
 export function pickItem(row: any): RawItem | null {
   if (!Number.isInteger(row?.number)) return null
   const q = row.question ?? {}
+  const asker = q.asked?.actor
   const asked = list(q.decisions).map((d) => text(d?.question)).filter((x): x is string => !!x)
   const more = asked.length > 1 ? ` (+${asked.length - 1} more)` : ''
   return {
@@ -59,8 +60,10 @@ export function pickItem(row: any): RawItem | null {
     status: String(row.status ?? ''),
     question: asked.length ? asked[0] + more : (text(q.gist) ?? text(q.text)),
     questionEvent: text(q.eventId),
+    askedBy: asker?.kind === 'bot' ? text(asker.chatId) : null,
     waitFor: text(row.wait?.text),
     chatId: text(row.chat?.id),
+    chatTitle: text(row.chat?.title),
     lastActivityAt: parseTime(row.lastActivityAt),
     links: list(row.links)
       .filter((l) => l?.kind === 'dispatch' && text(l.ref))
@@ -111,6 +114,8 @@ export function createReader({ run: runOrca, workspaces, now: clock = Date.now }
   const lineage = new Map<string, RawWorker>()
   const outcomes: Record<string, Outcome> = {}
   const since = createSince()
+  /** Under which chat the newest board has each item with a question, by the item's id. */
+  let drawnIn = new Map<string, string>()
   /** What the newest board was built from. */
   let known: BoardInputs | null = null
   let usage: Cached<Promise<unknown>> | null = null
@@ -157,7 +162,7 @@ export function createReader({ run: runOrca, workspaces, now: clock = Date.now }
 
   /** Does this chat have a question that is older than its turn? Only then does it matter who began the turn. */
   const waits = (bot: string, chatId: string, start: number | null): boolean =>
-    start !== null && !!items.get(bot)?.value.some((item) => item.chatId === chatId && askedBefore(item, start))
+    start !== null && !!items.get(bot)?.value.some((item) => (drawnIn.get(item.uid ?? '') ?? item.askedBy ?? item.chatId) === chatId && askedBefore(item, start))
 
   /** Reads a conversation, once a turn at most when that answers it, to know whether a new message came. */
   async function findMessage(bot: string, chat: RawChat): Promise<void> {
@@ -295,7 +300,7 @@ export function createReader({ run: runOrca, workspaces, now: clock = Date.now }
         originItemUid: /^bot-item:(.+)$/.exec(String(d.origin_ref ?? ''))?.[1] ?? null,
         assigneeSessionId: own ? text(d.assignee_orca_session_id) : null,
         assigneePaneKey: own ? text(d.assignee_pane_key) : null,
-        startedAt: own ? parseTime(d.dispatched_at) : null,
+        startedAt: own ? parseTime(d.dispatched_at) : (before?.record?.startedAt ?? null),
         completedAt: own ? parseTime(d.completed_at) : null
       }
     } catch {
@@ -317,7 +322,9 @@ export function createReader({ run: runOrca, workspaces, now: clock = Date.now }
   async function readWorkers(now: number, errors: Set<string>): Promise<RawWorker[]> {
     await readRows(now, errors)
     const keptIds = new Set((kept?.value ?? []).map((r) => r.dispatchId))
-    const urgency = (row: Row) => (row.liveness === 'live' ? 0 : keptIds.has(row.dispatchId) ? 1 : 2)
+    // Those of open items next: who started them says under which chat the item goes.
+    const linked = new Set([...items.values()].flatMap((entry) => entry.value).flatMap((item) => item.links.map((link) => link.ref)))
+    const urgency = (row: Row) => (row.liveness === 'live' ? 0 : linked.has(row.dispatchId) ? 1 : keptIds.has(row.dispatchId) ? 2 : 3)
     const due = rows.filter((row) => needsLookUp(row, now)).sort((a, b) => urgency(a) - urgency(b))
     if (!lost) await Promise.all(due.slice(0, LOOKUPS_PER_ROUND).map((row) => lookUp(row, now)))
 
@@ -412,7 +419,9 @@ export function createReader({ run: runOrca, workspaces, now: clock = Date.now }
       // One reason for all of them, so one line.
       errors: [...(lost ? [lost] : errors), ...other]
     }
-    return buildBoard(known)
+    const board = buildBoard(known)
+    drawnIn = new Map(board.bots.flatMap((b) => b.chats).flatMap((c) => c.items.flatMap((i) => (i.ask ? [[i.ask.uid, c.id] as const] : []))))
+    return board
   }
 
   /** `orca diagnostics memory`: one at a time, shared by every open panel. */

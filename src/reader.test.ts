@@ -62,6 +62,31 @@ test('every bot is read, items page by page, and the worker gets its task title'
   assert.deepEqual(board.errors, [])
 })
 
+test('an item stays under the chat that started its worker while Orca does not answer', async () => {
+  const o = fakeOrca()
+  const run = o.run
+  let starter = id(40)
+  o.run = async (args) => {
+    const line = args.join(' ')
+    const r = await run(args)
+    if (line === 'bot chats --bot Bot 1 --all') r.chats.push({ id: id(40), title: 'Cart' })
+    if (line.startsWith('orchestration dispatch-show') && args[3] === 'task_live') Object.assign(r.dispatch, { creator_orca_session_id: starter, dispatched_at: '2027-01-15 07:00:00' })
+    return r
+  }
+  const r = reader(o)
+  const under = async () => (await r.read()).bots.find((b) => b.name === 'Bot 1')!.chats.find((c) => c.items.some((i) => i.number === 1))!.id
+  assert.equal(await under(), id(40))
+  o.workerState = 'succeeded'
+  for (const down of ['orchestration dispatch-show', 'orchestration', 'bot chats', 'bot item', 'agent list']) {
+    o.fail = new Set([down])
+    o.now += 61_000
+    assert.equal(await under(), id(40), down)
+  }
+  o.fail.clear()
+  o.now += 61_000
+  assert.equal(await under(), id(40))
+})
+
 test('a quiet refresh costs three calls once old workers are known; old copies are spread out', async () => {
   const o = fakeOrca()
   const r = reader(o)

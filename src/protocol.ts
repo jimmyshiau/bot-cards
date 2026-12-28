@@ -61,6 +61,8 @@ export type ItemCard = {
   /** The item's own status word: "In progress", "Waiting"… */
   word: string
   at: number | null
+  /** The chat that made it, when it is drawn under another one. */
+  madeIn: string | null
   /** The question for you, or what a waiting item waits for. */
   note: string | null
   /** The question that can be answered on the card, for Needs you. */
@@ -149,7 +151,7 @@ export type AskQuestion = {
 /** A question for the owner, word for word. */
 export type Ask = { event: string; context: string; questions: AskQuestion[] }
 
-/** Why a question can only be answered in its chat. */
+/** Why a question can only be answered in its chat. `moved`: the item was handed over since. */
 export type AskBlock = 'closed' | 'moved' | 'unreadable'
 
 /** An answer that went out, in words. `unsure`: Orca did not confirm it. */
