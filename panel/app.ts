@@ -343,7 +343,7 @@ function cardHead(opts: {
 }): string {
   const open = !prefs.folded[opts.key]
   const { picture } = opts
-  const color = picture?.color ? ` style="background:${esc(picture.color)}"` : ''
+  const color = picture?.color ? ` style="background:${esc(picture.color)};--tile:${esc(picture.color)}"` : ''
   const face = picture?.src ? `<img src="${esc(picture.src)}" alt="">` : `<span>${esc(initials(opts.name))}</span>`
   const inner =
     `<span class="avatar"${color} aria-hidden="true">${face}</span>` +

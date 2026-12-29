@@ -1,6 +1,6 @@
 // Draws the panel in a headless Chrome with made-up data, checks clicks and keys, and saves PNGs.
 //   Without a folder, the pictures of the README go to docs and those of the plugin directory to media.
-//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|parts|since|messages|messages2|lost|failed|taken|plain|order|order2|wide|scrollbar|config|listing]      CHROME=<path to a Chrome or Chromium binary>
+//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|parts|since|messages|messages2|lost|failed|taken|plain|order|order2|wide|scrollbar|config|initials|listing]      CHROME=<path to a Chrome or Chromium binary>
 // Needs Node 22.13 or newer. Development only; Orca never loads this file.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -18,7 +18,7 @@ const out = folder ?? join(root, 'docs')
 
 // Without --only every part runs in a process of its own, four at a time: one after the other they take over 5 minutes.
 if (!only) {
-  const parts = ['since', 'order', 'machine', 'messages', 'failed', 'config', 'listing', 'order2', 'plain', 'gpus', 'messages2', 'answers', 'answer', 'parts', 'taken', 'lost', 'panel', 'usage', 'scrollbar', 'wide']
+  const parts = ['since', 'order', 'machine', 'messages', 'failed', 'config', 'listing', 'initials', 'order2', 'plain', 'gpus', 'messages2', 'answers', 'answer', 'parts', 'taken', 'lost', 'panel', 'usage', 'scrollbar', 'wide']
   const running = new Set()
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => (parts.splice(0), running.forEach((child) => child.kill(signal))))
   let failed = 0
@@ -969,6 +969,24 @@ try {
       await shoot('panel-380-light.png')
   }
   }
+  if (part('initials')) {
+    // The initials on a bot's square: Orca's swatches, no color, the preview's own colors, and a grid over every color a person can pick.
+    const SWATCHES = ['#b3dbf4', '#ffffff', '#c9b8e8', '#f4c4cf', '#f8cfa8', '#f6e3a1', '#c5dfb5', '#b5e3d8', '#8fa3b8', '#3a3f4b', '#1f2126']
+    for (const theme of ['light', 'dark']) {
+      await show(380, theme, null)
+      const least = await js(`(()=>{
+        const real=document.querySelector('.avatar[style]'),own=real.style.background,ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+        const light=color=>{ctx.fillStyle=color;ctx.fillRect(0,0,1,1);const[r,g,b]=[...ctx.getImageData(0,0,1,1).data].map(v=>(v/=255)<=0.04045?v/12.92:((v+0.055)/1.055)**2.4);return 0.2126*r+0.7152*g+0.0722*b};
+        const e=real.cloneNode(true);real.after(e);const style=real.getAttribute('style');
+        const least=colors=>colors.map(c=>{c===null?e.removeAttribute('style'):e.setAttribute('style',style.replace(/(?<=:)[^;]+/g,c));const s=getComputedStyle(e.firstElementChild),[a,b]=[light(s.color),light(getComputedStyle(e).backgroundColor)].sort((x,y)=>y-x);return[Math.floor((a+0.05)/(b+0.05)*100)/100,c]}).sort((x,y)=>x[0]-y[0])[0];
+        const hex=(...of)=>'#'+of.map(v=>v.toString(16).padStart(2,'0')).join(''),steps=Array.from({length:16},(_,i)=>i*17);
+        const all={swatches:least(${JSON.stringify(SWATCHES)}),none:least([null]),preview:least(Array.from({length:360},(_,h)=>'hsl('+h+' 35% 32%)')),any:least([...steps.flatMap(r=>steps.flatMap(g=>steps.map(b=>hex(r,g,b)))),...Array.from({length:256},(_,v)=>hex(v,v,v))])};
+        e.remove();return all})()`)
+      console.log(`     ${theme}, lowest contrast of the initials: ${Object.entries(least).map(([of, [n, color]]) => `${of} ${n}${color ? ` (${color})` : ''}`).join(', ')}`)
+      if (theme === 'light') check('light: the initials have a contrast of 4.5 or more on every color', Object.values(least).every(([n]) => n >= 4.5), least)
+    }
+  }
+
   if (part('listing')) {
     // The pictures of the plugin directory, 16:10: pieces of the panel side by side, from the English set.
     const ALL = { version: 2, filters: [], folded: {} }
