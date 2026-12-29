@@ -1,5 +1,6 @@
 // Draws the panel in a headless Chrome with made-up data, checks clicks and keys, and saves PNGs.
-//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|parts|since|messages|messages2|lost|failed|taken|plain|order|order2|wide|scrollbar|config]      CHROME=<path to a Chrome or Chromium binary>
+//   Without a folder, the pictures of the README go to docs and those of the plugin directory to media.
+//   node dev/shots.mjs [out-folder] [--only=panel|machine|gpus|usage|answer|answers|parts|since|messages|messages2|lost|failed|taken|plain|order|order2|wide|scrollbar|config|listing]      CHROME=<path to a Chrome or Chromium binary>
 // Needs Node 22.13 or newer. Development only; Orca never loads this file.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -14,17 +15,40 @@ const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7)
 const part = (name) => !only || only === name
 const folder = process.argv.slice(2).find((a) => !a.startsWith('--'))
 const out = folder ?? join(root, 'docs')
+
+// Without --only every part runs in a process of its own, four at a time: one after the other they take over 5 minutes.
+if (!only) {
+  const parts = ['since', 'order', 'machine', 'messages', 'failed', 'config', 'listing', 'order2', 'plain', 'gpus', 'messages2', 'answers', 'answer', 'parts', 'taken', 'lost', 'panel', 'usage', 'scrollbar', 'wide']
+  const running = new Set()
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => (parts.splice(0), running.forEach((child) => child.kill(signal))))
+  let failed = 0
+  const next = async () => {
+    for (let name; (name = parts.shift()); ) {
+      const child = spawn(process.execPath, ['--no-warnings', fileURLToPath(import.meta.url), ...process.argv.slice(2), `--only=${name}`], { stdio: ['ignore', 'pipe', 'inherit'] })
+      running.add(child)
+      let said = ''
+      child.stdout.setEncoding('utf8').on('data', (text) => (said += text))
+      const code = await new Promise((resolve) => child.on('close', resolve))
+      running.delete(child)
+      if (code !== 0) failed++
+      console.log(`${code === 0 ? '' : 'FAIL '}${name}\n${said}`)
+    }
+  }
+  await Promise.all([next(), next(), next(), next()])
+  process.exit(failed ? 1 : 0)
+}
 const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
 const THEMES = {
   dark: { background: '#0a0a0a', foreground: '#fafafa', card: '#171717', 'muted-foreground': '#a1a1a1', accent: '#262626', border: '#2a2a2a', ring: '#737373', destructive: '#ff6568' },
   light: { background: '#ffffff', foreground: '#0a0a0a', card: '#ffffff', 'muted-foreground': '#737373', accent: '#f5f5f5', border: '#e5e5e5', ring: '#a1a1a1', destructive: '#e40014' }
 }
-const stub = (theme) => `<style>:root{${Object.entries(THEMES[theme]).map(([k, v]) => `--orca-${k}:${v}`).join(';')}}</style>
+const stub = (theme, set) => `<style>:root{${Object.entries(THEMES[theme]).map(([k, v]) => `--orca-${k}:${v}`).join(';')}}</style>
 <script>document.documentElement.className='${theme}';window.opened=[];window.answered=[];window.reads=[];window.more=0;window.failRead=false;window.usageReads=0;window.failUsage=false;window.machineReads=0;window.busyNow=[12,14.4];window.beat=()=>{};window.messages={};window.given={};window.saved={backgroundMonitoring:true,statusBarItem:false};window.settingReads=0;window.failSettings=false;window.failSave=false;window.heard=[];
 const data=import('/dev/fixtures.ts');const start=Date.now();window.shift=0;
 window.orca={settings:{async get(){window.settingReads++;if(window.failSettings)throw new Error('down');return{...window.saved}},async set(k,v){if(window.failSave)throw new Error('refused');window.saved[k]=v;window.heard.forEach(f=>f({key:k}))},onDidChange(f){window.heard.push(f);return{dispose(){}}}},plugin:{on(_,f){window.push=f},async request(name,input){
   const m=await data;
+  if('${set}'==='listing'){const a=m.listingAnswer(name,input,start);if(a!==undefined)return a}
   if(name==='board.get'){if(window.lost)return m.lostBoard(start,window.lost==='known');const b=m.sampleBoard(start,window.messages,window.taken);if(window.shift){b.bots.unshift({...b.bots[3],id:'new',name:'New bot'})}window.alter?.(b);return b}
   if(name==='ask.get'){const a=structuredClone(window.asks?.[input.uid.slice(-2)]??m.sampleAsks[input.uid]);return{...a,given:window.given[input.uid]??a.ask.questions.map(()=>null)}}
   if(name==='ask.answer'){window.answered.push(input);const v=await import('/src/view.ts');const qs=m.sampleAsks[input.uid].ask.questions;const said=v.saidBy(qs,input.picks);const g=window.given[input.uid]??=qs.map(()=>null);said.forEach((s,q)=>{if(s)g[q]={state:'sent',said:s}});return{result:'sent',given:structuredClone(g),canRetry:false}}
@@ -43,7 +67,7 @@ const server = createServer((req, res) => {
   if (!path.startsWith(root) || !existsSync(path)) return void res.writeHead(404).end()
   let body = readFileSync(path, 'utf8')
   if (path.endsWith('.ts')) body = stripTypeScriptTypes(body)
-  if (path.endsWith('.html')) body = body.replace('<head>', `<head>${stub(url.searchParams.get('theme') ?? 'dark')}`)
+  if (path.endsWith('.html')) body = body.replace('<head>', `<head>${stub(url.searchParams.get('theme') ?? 'dark', url.searchParams.get('set'))}`)
   res.writeHead(200, { 'content-type': `${TYPES[extname(path)]}; charset=utf-8` }).end(body)
 })
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -127,6 +151,8 @@ const key = async (k, code) => {
   }
 }
 const failures = []
+/** OK, Busy, Strained and Critical, as `sampleMachine` takes them. */
+const LEVELS = `[[12,14.4],[74,22.1,'normal',{percent:76,temp:81},82],[88,19.7,'warning',{percent:89,temp:92},93],[97,23.2,'critical',{percent:98,temp:101},102]]`
 const check = (name, ok, got) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ` — got ${JSON.stringify(got)}`}`)
   if (!ok) failures.push(name)
@@ -142,10 +168,10 @@ async function drawn() {
   await settle()
 }
 
-async function show(width, theme, prefs) {
+async function show(width, theme, prefs, set = '') {
   await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 2, mobile: false })
   await js('window.leaving=true')
-  await cdp('Page.navigate', { url: `${base}?theme=${theme}` })
+  await cdp('Page.navigate', { url: `${base}?theme=${theme}&set=${set}` })
   await drawn()
   await js(prefs ? `localStorage.setItem('bot-cards.prefs.v1', ${JSON.stringify(JSON.stringify(prefs))})` : 'localStorage.clear()')
   await js('window.leaving=true')
@@ -229,7 +255,7 @@ try {
       await show(380, theme, null)
       const seen = await js(`(async()=>{const{createGauges}=await import('/panel/machine.ts');const{sampleMachine}=await import('/dev/fixtures.ts');
         const g=document.getElementById('gauges');g.id='gauges-old';const box=document.createElement('div');box.id='levels';g.after(box);g.remove();
-        for(const v of [[12,14.4],[74,22.1,'normal',{percent:76,temp:81},82],[88,19.7,'warning',{percent:89,temp:92},93],[97,23.2,'critical',{percent:98,temp:101},102]]){const s=document.createElement('section');s.className='gauges';box.append(s);createGauges(s)(sampleMachine(Date.now(),...v))}
+        for(const v of ${LEVELS}){const s=document.createElement('section');s.className='gauges';box.append(s);createGauges(s)(sampleMachine(Date.now(),...v))}
         return [...box.querySelectorAll('.gauge')].map(e=>({name:e.getAttribute('aria-label'),now:getComputedStyle(e.querySelector('.gauge-now')).color,temp:e.querySelector('.gauge-temp').textContent&&getComputedStyle(e.querySelector('.gauge-temp')).color,quiet:getComputedStyle(e.querySelector('.gauge-size')).color,dot:getComputedStyle(e.querySelector('.gauge-dot')).stroke,chart:e.querySelector('svg').clientHeight,wide:e.clientWidth-e.querySelector('svg').clientWidth,lines:[...e.querySelectorAll('.gauge-line')].filter(p=>p.getAttribute('d')).map(p=>getComputedStyle(p).stroke)}))})()`)
       const text = await js(`getComputedStyle(document.body).color`)
       const colors = LEVEL_COLORS[theme].map(rgb)
@@ -940,6 +966,86 @@ try {
       await show(380, 'light', null)
       await shoot('panel-380-light.png')
   }
+  }
+  if (part('listing')) {
+    // The pictures of the plugin directory, 16:10: pieces of the panel side by side, from the English set.
+    const ALL = { version: 2, filters: [], folded: {} }
+    /** One piece: only these bots, with or without the header, `width` wide. `act` presses something first. */
+    const piece = async (width, scale, { theme = 'dark', bots = [], header = false, act, levels = false }) => {
+      await show(width, theme, ALL, 'listing')
+      await js(`(()=>{const s=document.createElement('style');s.textContent='.dot{animation:none!important}'+(${header || levels}?'':'.top{display:none!important}')+(${levels}?'main,.title-row,.chips{display:none!important}.top{border:0!important}#levels .gauges:first-child{margin-top:0}':'')+(${header}?'':'.section{display:none!important}main{padding-top:8px!important}')+'main .card:last-child{margin-bottom:0}main{padding-bottom:8px!important;padding-right:8px!important;scrollbar-gutter:auto!important}.hide{display:none!important}';document.head.append(s);
+        const keep=${JSON.stringify(bots)};const cut=()=>{const cards=[...document.querySelectorAll('main .card')];cards.forEach(c=>c.classList.toggle('hide',!keep.includes(c.querySelector('.name').textContent)));const last=cards.filter(c=>!c.classList.contains('hide')).at(-1);if(last&&last.style.marginBottom!=='0px')last.style.marginBottom='0px'};cut();new MutationObserver(cut).observe(document.getElementById('list'),{childList:true,subtree:true})})()`)
+      if (levels) {
+        await js(`(async()=>{const{createGauges}=await import('/panel/machine.ts');const{listingMachine}=await import('/dev/fixtures.ts');const g=document.getElementById('gauges');const box=document.createElement('div');box.id='levels';g.after(box);g.id='gauges-old';g.remove();
+          for(const v of ${LEVELS}){const s=document.createElement('section');s.className='gauges';box.append(s);createGauges(s)(listingMachine(Date.now(),...v))}})()`)
+      }
+      await act?.()
+      const height = Math.ceil(await js(`(()=>{const c=[...document.querySelectorAll('main .card:not(.hide)')].at(-1);return c?c.getBoundingClientRect().bottom+document.querySelector('main').scrollTop+8:document.querySelector('.top').getBoundingClientRect().bottom})()`))
+      await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false })
+      await wait(150)
+      const text = await js('document.body.innerText')
+      const cut = await js(`[...document.querySelectorAll('.name,.ttl,.ws,.sum,.preview,.gauge-name,.item-title>span,.worker-title,.note,.ask-context,.talk,.talk pre')].filter(e=>e.getClientRects().length&&(e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1)).map(e=>e.className+': '+e.textContent.slice(0,60))`)
+      check(`listing, ${bots.join(' and ') || 'levels'}: only English, and no text is cut`, !/[^\x20-\x7e\n\t·°×–…“”‘’★▸▾▶▼‖]/.test(text) && cut.length === 0, [cut, text.match(/[^\x20-\x7e\n\t·°×–…“”‘’★▸▾▶▼‖]/g)])
+      const { data } = await cdp('Page.captureScreenshot', { format: 'png' })
+      return { data, width, height, theme }
+    }
+    /** The pieces next to each other in the middle of a plain picture of `size` pixels, laid out `wide` px wide. */
+    const picture = async (name, [w, h], wide, pieces) => {
+      const scale = w / wide
+      const drawn = []
+      for (const p of pieces) drawn.push(await piece(p.width, scale, p))
+      const high = h / scale
+      const gap = (wide - drawn.reduce((n, p) => n + p.width, 0)) / (drawn.length + 1)
+      check(`${name}: everything fits`, gap >= 16 && drawn.every((p) => p.height <= high - 32), [gap, high, drawn.map((p) => p.height)])
+      await cdp('Emulation.setDeviceMetricsOverride', { width: wide, height: Math.round(high), deviceScaleFactor: scale, mobile: false })
+      await js('window.leaving=true')
+      await cdp('Page.navigate', { url: 'about:blank' })
+      const top = (high - Math.max(...drawn.map((p) => p.height))) / 2
+      await js(`(async()=>{document.body.style.cssText='margin:0;background:#1f1f1f;overflow:hidden';let x=${gap};
+        for(const p of ${JSON.stringify(drawn)}){const i=new Image();i.src='data:image/png;base64,'+p.data;await i.decode();i.style.cssText='position:absolute;border-radius:8px;box-shadow:0 0 0 1px '+(p.theme==='light'?'#e5e5e5':'#3a3a3a')+';left:'+Math.round(x*${scale})/${scale}+'px;top:'+Math.round(${top}*${scale})/${scale}+'px;width:'+p.width+'px;height:'+p.height+'px';document.body.append(i);x+=p.width+${gap}}})()`)
+      await settle()
+      const { data } = await cdp('Page.captureScreenshot', { format: 'png' })
+      const file = Buffer.from(data, 'base64')
+      const size = [file.readUInt32BE(16), file.readUInt32BE(20)]
+      const most = name === 'cover.png' ? 1024 : 1536
+      check(`${name}: ${w}×${h} and at most ${most} KB`, size.join() === [w, h].join() && file.length <= most * 1024, [size, file.length])
+      const to = folder ?? join(root, 'media')
+      mkdirSync(to, { recursive: true })
+      writeFileSync(join(to, name), file)
+      console.log(`     ${join(to, name)} (${size.join('×')}, ${Math.round(file.length / 1024)} KB)`)
+    }
+    const LARGE = [2560, 1600]
+    const opened = (words) => async () => {
+      await js(`[...document.querySelectorAll('.worker')].find(e=>e.textContent.includes('${words}')).querySelector('.talk-arrow').click()`)
+      for (let i = 0; i < 50 && !(await js(`!!document.querySelector('.talk .talk-msg')`)); i++) await wait(100)
+      await settle()
+    }
+    const answered = async () => {
+      for (let i = 0; i < 50 && !(await js(`!!document.querySelector('[data-option="0.0"]')`)); i++) await wait(100)
+      await click('[data-option="0.0"]')
+      // Nothing is pointed at in the picture.
+      await mouse('mouseMoved', { x: 2, y: 2 })
+    }
+    await picture('cover.png', [1600, 1000], 1160, [
+      { width: 520, header: true, bots: ['Support Desk'] },
+      { width: 520, bots: ['Storefront', 'Release'] }
+    ])
+    await picture('screenshot-1-nested.png', LARGE, 1000, [
+      { width: 440, bots: ['Storefront'] },
+      { width: 440, bots: ['Mobile App', 'Release'] }
+    ])
+    await picture('screenshot-2-answer.png', LARGE, 960, [
+      { width: 430, bots: ['Support Desk'] },
+      { width: 430, bots: ['Support Desk'], act: answered }
+    ])
+    await picture('screenshot-3-messages.png', LARGE, 1120, [
+      { width: 510, bots: ['Mobile App'], act: opened('settings-dark') },
+      { width: 510, bots: ['Storefront'], act: opened('cart-rounding') }
+    ])
+    await picture('screenshot-4-computer.png', LARGE, 1200, [
+      { width: 550, theme: 'light', levels: true },
+      { width: 550, levels: true }
+    ])
   }
   check('no errors in the page', problems.length === 0, problems)
 } finally {

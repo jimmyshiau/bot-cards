@@ -1,5 +1,6 @@
 // Made-up bots, chats, items and workers for the browser preview. Nothing here is real.
 import { buildBoard, ownersOf, type BoardInputs, type RawAgent, type RawChat, type RawItem, type RawWorker } from '../src/model'
+import { pickTalk } from '../src/talk'
 import { usageOf } from '../src/usage'
 import type { AskView, Board, Gpu, Machine, Pressure, Usage } from '../src/protocol'
 
@@ -31,7 +32,8 @@ export function sampleBoard(now: number, messages: Record<number, 'replying' | '
   return buildBoard(inputs)
 }
 
-function sampleInputs(now: number): BoardInputs {
+/** What the made-up boards are written with; times are minutes before `now`. */
+function makers(now: number) {
   const ago = (min: number) => now - min * 60_000
   const chat = (n: number, title: string, min: number, lastSaid: string | null, extra: Partial<RawChat> = {}): RawChat => ({
     id: id(n), title, lastActivityAt: ago(min), lastSaid, ...extra
@@ -53,6 +55,11 @@ function sampleInputs(now: number): BoardInputs {
   const ended = (ref: string, from: number, ws: string, title: string, min: number, state = 'succeeded'): RawWorker => ({
     dispatchId: ref, state, liveness: 'exited', worktreeId: `r::/w/${ws}`, title, creatorSessionId: id(from), completedAt: ago(min)
   })
+  return { ago, chat, pane, agent, item, link, live, ended }
+}
+
+function sampleInputs(now: number): BoardInputs {
+  const { chat, pane, agent, item, link, live, ended } = makers(now)
   const quiet = ['Backup keeper', 'Calendar', 'Changelog', 'Design review', 'Inbox', 'Invoices', 'Library', 'Metrics', 'Newsletter', 'Research', 'Translations', '會議記錄']
 
   return {
@@ -219,3 +226,114 @@ export const sampleGpus = (count: number): Array<Partial<Gpu>> =>
     temp: [45, 81, 58, 92, 33, 60, 71, 100][index % 8],
     shared: false
   }))
+
+/* The pictures for the plugin directory: a set of its own, in English only. */
+
+function listingInputs(now: number): BoardInputs {
+  const { chat, pane, agent, item, link, live, ended } = makers(now)
+  const home = { home: true }
+  return {
+    now,
+    bots: ['Storefront', 'Support Desk', 'Mobile App', 'Release', 'Newsletter', 'Calendar'].map((name) => ({ id: name, name, paused: false })),
+    chatsByBot: {
+      Storefront: [
+        chat(201, 'Home', 0.2, 'The rounding fix is with a worker now.', home),
+        chat(202, 'Photo upload is slow on older phones', 8, 'Pictures are made smaller before the upload.')
+      ],
+      'Support Desk': [chat(210, 'Home', 6, 'The new help page is ready to look at.', home)],
+      'Mobile App': [chat(220, 'Home', 1, 'Two workers are on dark mode.', home)],
+      Release: [chat(230, 'Home', 14, 'Version 2.4 is out.', home), chat(231, 'Nightly build', 21, 'The build stopped at the signing step.')],
+      Newsletter: [chat(240, 'Home', 900, 'The layout starts when all photos are here.', home)],
+      Calendar: [chat(245, 'Home', 1100, 'Nothing new today.', home)]
+    },
+    itemsByBot: {
+      Storefront: [
+        item(41, 201, 'in_progress', 'Cart total is one cent off for some currencies', 3, { links: link('v1', 'v2', 'old1', 'old2') }),
+        item(42, 201, 'waiting', 'New checkout page', 35, { waitFor: 'Sam tries it on a phone; next look at 10:00' })
+      ],
+      'Support Desk': [item(7, 210, 'needs_you', 'New help page', 6, { question: 'Put the new help page online today?', questionEvent: 'e7' })],
+      'Mobile App': [
+        item(15, 220, 'in_progress', 'Dark mode for the settings page', 2, { links: link('v4', 'v5') }),
+        item(16, 220, 'planned', 'Larger text sizes', 150)
+      ],
+      Newsletter: [item(3, 240, 'waiting', 'January issue', 900, { waitFor: 'The last two photos from Kim' })]
+    },
+    agents: [
+      pane(201, 'Storefront', 'working', 0.2), pane(202, 'Storefront', 'done', 8), pane(210, 'Support Desk', 'done', 6), pane(220, 'Mobile App', 'done', 1),
+      pane(230, 'Release', 'done', 14), pane(231, 'Release', 'done', 21), pane(240, 'Newsletter', 'done', 900), pane(245, 'Calendar', 'done', 1100),
+      agent(250, 'cart-rounding', 'working', 0.5), agent(251, 'settings-dark', 'working', 1), agent(252, 'contrast-check', 'working', 4)
+    ],
+    workspaces: ['cart-rounding', 'cart-review', 'photo-shrink', 'settings-dark', 'contrast-check', 'signing'].map((name) => ({ id: name, kind: 'worktree', name, project: 'web-shop', path: `/w/${name}` })),
+    workers: [
+      live('v1', 201, 250, 'cart-rounding', 'Fix the rounding and add a test per currency', 9),
+      ended('v2', 201, 'cart-review', 'Review the rounding change', 12),
+      ended('v3', 202, 'photo-shrink', 'Make pictures smaller before the upload', 8),
+      live('v4', 220, 251, 'settings-dark', 'Add the dark colors to every settings row', 18),
+      live('v5', 220, 252, 'contrast-check', 'Measure the contrast of all text', 11),
+      ended('v6', 231, 'signing', 'Find out why signing stops', 21, 'failed')
+    ],
+    outcomes: {},
+    errors: []
+  }
+}
+
+const LISTING_ASK: AskView = {
+  ...open,
+  ask: {
+    event: 'e7',
+    context: 'The page is ready on the preview link. Two pictures still show the old menu; the new ones come on Friday.',
+    questions: [
+      {
+        prompt: 'Put the new help page online today?',
+        options: [
+          { label: 'Yes, today', detail: 'The two pictures are replaced on Friday' },
+          { label: 'Wait for the new pictures', detail: 'Everything goes online on Friday' },
+          { label: 'Show it to the support team first', detail: '' }
+        ],
+        recommended: 0,
+        multi: false
+      }
+    ]
+  }
+}
+
+const LISTING_TALKS: Record<string, unknown[]> = {
+  [id(250)]: [
+    said('assistant', 'The total was rounded twice: once per line, and once at the end.'),
+    said('user', 'Test discount codes too, and keep the prices as they are.'),
+    tool('Edit'), tool('Bash'), tool('Bash'), tool('Bash'),
+    said('assistant', 'Now only the last step rounds:\n\n```ts\nconst digits = currency === \'JPY\' ? 0 : 2\nreturn total.toFixed(digits)\n```\n\nThe tests for **USD** and **JPY** pass. EUR is next.'),
+    tool('Bash', 'running')
+  ],
+  [id(251)]: [
+    said('assistant', 'The settings page has 14 rows. Nine already follow the theme.'),
+    tool('Read'), tool('Read'), tool('Edit'),
+    said('assistant', 'Twelve rows are done. The two left use a fixed white behind their icons.'),
+    said('user', 'Use the card color there.'),
+    tool('Edit', 'running')
+  ]
+}
+
+/** `sampleMachine` with 32 GB and another chip. */
+export function listingMachine(...of: Parameters<typeof sampleMachine>): Machine {
+  const m = sampleMachine(...of)
+  const more = 32 / 24
+  return {
+    ...m,
+    total: m.total! * more,
+    samples: m.samples.map((s) => ({ ...s, used: s.used === null ? null : s.used * more })),
+    graphics: { ...m.graphics!, gpus: m.graphics!.gpus.map((g) => ({ ...g, name: 'Apple M2 Pro' })) }
+  }
+}
+
+/** What the worker answers in those pictures; undefined for what the other set answers as well. */
+export function listingAnswer(name: string, input: { session?: string }, now: number): unknown {
+  if (name === 'board.get') return buildBoard(listingInputs(now))
+  if (name === 'ask.get') return { ...structuredClone(LISTING_ASK), given: [null] }
+  if (name === 'talk.get') return pickTalk({ entries: LISTING_TALKS[input.session!] ?? [], limited: false }, () => 'Storefront')
+  if (name === 'machine.get') return listingMachine(Date.now())
+  if (name !== 'usage.get') return undefined
+  const row = (n: number, cpu: number, mb: number) => ({ worktreeId: `r::/w/${n}`, chats: [{ agentSessionId: id(n), cpu, memory: mb * 1024 * 1024 }], sessions: [] })
+  const worktrees = [row(201, 21, 236), row(202, 0, 164), row(250, 62, 730), row(210, 3, 182), row(220, 4, 171), row(251, 38, 402), row(252, 17, 219), row(230, 2, 158)]
+  return usageOf({ host: { cpuCoreCount: 10 }, worktrees }, ownersOf(listingInputs(now)))
+}

@@ -3,9 +3,35 @@
   "manifestVersion": 2,
   "id": "bot-cards",
   "name": "Bot Cards",
-  "version": "0.6.7",
+  "version": "0.6.8",
   "description": "One card per bot, with the work items and workers that belong to each of its chats drawn inside it.",
   "icon": "media/logo.png",
+  "cover": {
+    "path": "media/cover.png",
+    "alt": "The Bot Cards panel: CPU, memory and GPU on top, then cards of three bots with their chats, items and workers. Sample data."
+  },
+  "screenshots": [
+    {
+      "path": "media/screenshot-1-nested.png",
+      "alt": "Three bot cards with their chats, work items and workers nested inside, each with its status. Sample data.",
+      "caption": "Chats, work items and workers sit inside the bot they belong to."
+    },
+    {
+      "path": "media/screenshot-2-answer.png",
+      "alt": "A question on a bot's card with three options, and next to it the chosen answer counting down with an Undo button. Sample data.",
+      "caption": "Answer a question on its card. Every answer waits three seconds, with Undo."
+    },
+    {
+      "path": "media/screenshot-3-messages.png",
+      "alt": "Two bot cards, each with a worker opened to show its newest messages and tool calls. Sample data.",
+      "caption": "Open a worker to read its newest messages inside the card."
+    },
+    {
+      "path": "media/screenshot-4-computer.png",
+      "alt": "CPU, memory and GPU cards at four levels, from OK to Critical, in the light and the dark theme. Sample data.",
+      "caption": "CPU, memory and GPU of this computer at four levels: OK, Busy, Strained and Critical."
+    }
+  ],
   "author": {
     "name": "jimmyshiau"
   },

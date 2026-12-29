@@ -215,5 +215,5 @@ orca plugin types .        # typings, needed once
 orca plugin test .
 orca plugin validate .
 npx -p typescript tsc -p .
-node dev/shots.mjs         # draws docs/*.png from dev/fixtures.ts in headless Chrome, and checks clicks and keys
+node dev/shots.mjs         # draws docs/*.png and the pictures in media/ from dev/fixtures.ts in headless Chrome, and checks clicks and keys
 ```
