@@ -327,11 +327,11 @@ export function listingMachine(...of: Parameters<typeof sampleMachine>): Machine
 }
 
 /** What the worker answers in those pictures; undefined for what the other set answers as well. */
-export function listingAnswer(name: string, input: { session?: string }, now: number): unknown {
+export function listingAnswer(name: string, input: { session?: string }, now: number, busy: [number, number]): unknown {
   if (name === 'board.get') return buildBoard(listingInputs(now))
   if (name === 'ask.get') return { ...structuredClone(LISTING_ASK), given: [null] }
   if (name === 'talk.get') return pickTalk({ entries: LISTING_TALKS[input.session!] ?? [], limited: false }, () => 'Storefront')
-  if (name === 'machine.get') return listingMachine(Date.now())
+  if (name === 'machine.get') return listingMachine(Date.now(), ...busy)
   if (name !== 'usage.get') return undefined
   const row = (n: number, cpu: number, mb: number) => ({ worktreeId: `r::/w/${n}`, chats: [{ agentSessionId: id(n), cpu, memory: mb * 1024 * 1024 }], sessions: [] })
   const worktrees = [row(201, 21, 236), row(202, 0, 164), row(250, 62, 730), row(210, 3, 182), row(220, 4, 171), row(251, 38, 402), row(252, 17, 219), row(230, 2, 158)]

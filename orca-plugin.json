@@ -28,8 +28,8 @@
     },
     {
       "path": "media/screenshot-4-computer.png",
-      "alt": "CPU, memory and GPU cards at four levels, from OK to Critical, in the light and the dark theme. Sample data.",
-      "caption": "CPU, memory and GPU of this computer at four levels: OK, Busy, Strained and Critical."
+      "alt": "The panel in dark with calm CPU, memory and GPU cards, and in light with the CPU busy, memory strained and GPU critical. Sample data.",
+      "caption": "CPU, memory and GPU sit on top of the panel. Their color shows how busy each one is."
     }
   ],
   "author": {
