@@ -61,7 +61,8 @@ test('small words', () => {
   assert.equal(summary(board.bots[0].chats), '2 chats · 1 working')
   assert.equal(summary([]), 'no open chats')
   assert.equal(initials('Daily report'), 'DR')
-  assert.equal(initials('日報'), '日報')
+  // A Chinese name has no spaces: its first two characters.
+  assert.equal(initials('\u65e5\u5831'), '\u65e5\u5831')
   assert.equal(timeAgo(0, 1), '')
   assert.equal(timeAgo(1, 5 * 60_000), '5m')
 })

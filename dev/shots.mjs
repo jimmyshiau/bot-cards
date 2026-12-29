@@ -54,7 +54,7 @@ window.orca={settings:{async get(){window.settingReads++;if(window.failSettings)
   if(name==='board.get'){if(window.lost)return m.lostBoard(start,window.lost==='known');const b=m.sampleBoard(start,window.messages,window.taken);if(window.shift){b.bots.unshift({...b.bots[3],id:'new',name:'New bot'})}window.alter?.(b);return b}
   if(name==='ask.get'){const a=structuredClone(window.asks?.[input.uid.slice(-2)]??m.sampleAsks[input.uid]);return{...a,given:window.given[input.uid]??a.ask.questions.map(()=>null)}}
   if(name==='ask.answer'){window.answered.push(input);const v=await import('/src/view.ts');const qs=m.sampleAsks[input.uid].ask.questions;const said=v.saidBy(qs,input.picks);const g=window.given[input.uid]??=qs.map(()=>null);said.forEach((s,q)=>{if(s)g[q]={state:'sent',said:s}});return{result:'sent',given:structuredClone(g),canRetry:false}}
-  if(name==='talk.get'){window.reads.push(input.session);if(window.failRead)throw new Error('down');return (await import('/src/talk.ts')).pickTalk(m.sampleTalk(input.session,window.more),()=>'客服小幫手')}
+  if(name==='talk.get'){window.reads.push(input.session);if(window.failRead)throw new Error('down');return (await import('/src/talk.ts')).pickTalk(m.sampleTalk(input.session,window.more),()=>'Support Desk')}
   if(name==='usage.get'){window.usageReads++;if(window.failUsage)throw new Error('down');return m.sampleUsage(start)}
   if(name==='machine.get'){window.machineReads++;if(window.failUsage)throw new Error('down');return m.sampleMachine(Date.now(),...window.busyNow)}
   if(name==='open'){window.opened.push(input);if(window.failOpen==='throw')throw new Error('timed out');return window.failOpen?{ok:false,error:window.failOpen}:{ok:true}}
@@ -152,6 +152,8 @@ const key = async (k, code) => {
     await cdp('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: { Enter: 13, Escape: 27, Tab: 9 }[k] ?? 32, ...(type === 'keyDown' && k.length !== 3 && k !== 'Escape' ? { text: k === 'Enter' ? '\r' : ' ' } : {}) })
   }
 }
+/** Typed as an answer: Chinese for “let us talk tomorrow”, because words that are not ASCII must survive too. No picture shows it. */
+const TYPED = '\u660e\u5929\u518d\u8aaa'
 const failures = []
 /** OK, Busy, Strained and Critical, as `sampleMachine` takes them. */
 const LEVELS = `[[12,14.4],[74,22.1,'normal',{percent:76,temp:81},82],[88,19.7,'warning',{percent:89,temp:92},93],[97,23.2,'critical',{percent:98,temp:101},102]]`
@@ -184,6 +186,8 @@ async function show(width, theme, prefs, set = '') {
 }
 
 async function shoot(name, selector) {
+  // The scrollbar is hidden, so its place is not kept free in a picture; some versions of Chrome would leave it empty.
+  await js(`(()=>{const s=document.createElement('style');s.id='no-gutter';s.textContent='main{scrollbar-gutter:auto!important}';document.head.append(s)})()`)
   // As tall as the whole list, so one picture shows everything; with a selector, only that part.
   const height = await js(`document.querySelector('header').offsetHeight + document.getElementById('list').scrollHeight`)
   const width = await js('innerWidth')
@@ -193,6 +197,7 @@ async function shoot(name, selector) {
     ? { ...(await js(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).closest('.card, #levels, #gauges, #config').getBoundingClientRect();const h=document.querySelector(${JSON.stringify(selector)}).id==='config'?150:r.height+16;return{x:0,y:Math.max(0,r.y-8),width:innerWidth,height:h}})()`)), scale: 1 }
     : undefined
   const { data } = await cdp('Page.captureScreenshot', { format: 'png', ...(clip ? { clip } : {}) })
+  await js(`document.getElementById('no-gutter').remove()`)
   mkdirSync(out, { recursive: true })
   writeFileSync(join(out, name), Buffer.from(data, 'base64'))
   console.log(`     ${join(out, name)} (${width}×${height})`)
@@ -233,7 +238,15 @@ try {
     check('a worker’s tooltip names the workspace it opens', tips.length > 0 && tips.every(Boolean), tips)
     check('a question keeps its old worker', (await js(`document.querySelector('.item:has([data-ask$="e12"]) .worker .ws')?.textContent`)) === 'release-notes')
     check('no button sits inside another', (await js(`document.querySelectorAll('button button').length`)) === 0)
-
+    // Chinese bot names and long text without spaces, which breaks between any two characters. Never in a picture.
+    const [NAME, LONG] = ['\u5ba2\u670d\u5c0f\u5e6b\u624b', '\u4fee\u6b63\u624b\u6a5f\u7d50\u5e33\u9801\u9762\u7684\u91d1\u984d\u986f\u793a'.repeat(4)]
+    for (const width of [320, 400]) {
+      await show(width, 'dark', null)
+      await js(`window.alter=b=>{const x=b.bots.find(e=>e.name==='Support Desk');x.name=${JSON.stringify(NAME)};for(const c of x.chats){if(c.title!=='Home')c.title=${JSON.stringify(LONG)};for(const i of c.items){i.title=${JSON.stringify(LONG)};for(const w of i.workers)w.title=${JSON.stringify(LONG)}}}};push()`)
+      await wait(500)
+      const got = await js(`(()=>{const c=[...document.querySelectorAll('.card')].find(e=>e.querySelector('.name').textContent===${JSON.stringify(NAME)});if(!c)return null;const t=c.querySelector('.item-title>span')??c.querySelector('.item-title');return{initials:c.querySelector('.avatar').textContent,titles:c.textContent.split(${JSON.stringify(LONG)}).length-1,lines:Math.round(t.getBoundingClientRect().height/parseFloat(getComputedStyle(t).lineHeight)),past:[...c.querySelectorAll('*')].filter(e=>e.getBoundingClientRect().right>innerWidth+0.5).map(e=>e.className)}})()`)
+      check(`${width}px: a Chinese name gives its first two characters, and long Chinese text wraps inside the card`, got?.initials === NAME.slice(0, 2) && got.titles >= 5 && got.lines > 1 && got.past.length === 0, got)
+    }
   }
 
   // Answering. The second question card has one single-choice question; `.ask` alone is the first on screen.
@@ -480,13 +493,13 @@ try {
     check('Undo sends nothing', (await sent()) === 0 && (await phase(ONE)) === 'open')
     await click(`${ONE} [data-f="other0"]`)
     const typed = (type, extra) => js(`document.activeElement.dispatchEvent(new KeyboardEvent('${type}',{key:'Enter',bubbles:true,cancelable:true,${extra}}))`)
-    await cdp('Input.insertText', { text: '明天再說' })
+    await cdp('Input.insertText', { text: TYPED })
     await typed('keydown', 'isComposing:true')
     check('Enter while composing does not answer', (await phase(ONE)) === 'open')
     await mouse('mouseMoved', { x: 60, y: 20 })
     await js('window.shift=0')
     await wait(3500)
-    check('typed words and the focus survive refreshes', (await js('document.activeElement.value')) === '明天再說')
+    check('typed words and the focus survive refreshes', (await js('document.activeElement.value')) === TYPED)
     await key('Escape', 'Escape')
     check('Esc closes the box', (await js(`document.querySelector('${ONE} textarea')`)) === null)
   }
@@ -558,7 +571,7 @@ try {
       await js(`document.getElementById('list').scrollTop=0`)
       const all = `[[...document.querySelectorAll('.card')].map(e=>e.dataset.s),...[...document.querySelectorAll('.card-body')].map(e=>[...e.querySelectorAll('.row .dot')].map(d=>d.dataset.s)),...[...document.querySelectorAll('.nest')].map(e=>[...e.children].filter(c=>!c.matches('.finished')).map(c=>c.querySelector('.dot').dataset.s))]`
       check(`${width}px ${theme}: bots, chats, items and workers go by status`, await sorted(all), await js(all))
-      check(`${width}px ${theme}: and bots of one status by time`, (await names()).startsWith('客服小幫手,Release,Harbor,Tidy'), await names())
+      check(`${width}px ${theme}: and bots of one status by time`, (await names()).startsWith('Support Desk,Release,Harbor,Tidy'), await names())
       if (folder) await shoot(`order-${width}-${theme}.png`)
     }
     const start = async () => {
@@ -594,16 +607,16 @@ try {
       // Typing.
       let before = await start()
       await click(`${ONE} [data-f="other0"]`)
-      await cdp('Input.insertText', { text: '明天再說' })
+      await cdp('Input.insertText', { text: TYPED })
       await away()
       await change(`set('Tidy','needs-you')`)
       await wait(3200)
-      check('nothing moves while someone types', (await names()) === before && (await js(`document.activeElement.value`)) === '明天再說', await names())
+      check('nothing moves while someone types', (await names()) === before && (await js(`document.activeElement.value`)) === TYPED, await names())
       await js(`document.querySelector('.chip[data-s="needs-you"]').click()`)
-      check('nor when a filter has the cards drawn meanwhile', (await names()) === '客服小幫手,Release,Tidy', await names())
+      check('nor when a filter has the cards drawn meanwhile', (await names()) === 'Support Desk,Release,Tidy', await names())
       await js('document.activeElement.blur()')
       await wait(300)
-      check('and the new order comes as soon as that is over', (await names()).startsWith('Tidy,') && (await js(`document.querySelector('${ONE} .ask-input').value`)) === '明天再說', await names())
+      check('and the new order comes as soon as that is over', (await names()).startsWith('Tidy,') && (await js(`document.querySelector('${ONE} .ask-input').value`)) === TYPED, await names())
       // The countdown.
       before = await start()
       await click(`${ONE} [data-option="0.1"]`)
@@ -611,7 +624,7 @@ try {
       await change(`set('Tidy','needs-you')`)
       check('nothing moves during the countdown', (await phase(ONE)) === 'pending' && (await names()) === before, [await phase(ONE), await names()])
       await js(`document.querySelector('.chip[data-s="needs-you"]').click()`)
-      check('and with only Needs you on the countdown goes on in sight', (await phase(ONE)) === 'pending' && (await names()) === '客服小幫手,Release,Tidy', await names())
+      check('and with only Needs you on the countdown goes on in sight', (await phase(ONE)) === 'pending' && (await names()) === 'Support Desk,Release,Tidy', await names())
       for (let i = 0; i < 80 && (await phase(ONE)) === 'pending'; i++) await wait(100)
       await wait(400)
       check('and the order comes when it is over', (await sent()) === 1 && (await names()).startsWith('Tidy,'), [await sent(), await names()])
@@ -648,10 +661,10 @@ try {
       await start()
       await js(`window.messages={20:'replying'};push()`)
       await wait(400)
-      check('a folded question counts as Working while the chat replies', (await names()).startsWith('客服小幫手,Harbor,Release,Tidy,'), await names())
+      check('a folded question counts as Working while the chat replies', (await names()).startsWith('Support Desk,Harbor,Release,Tidy,'), await names())
       await js(`window.messages={20:'over'};push()`)
       await wait(400)
-      check('and as Needs you afterwards', (await names()).startsWith('Release,客服小幫手,Harbor,'), await names())
+      check('and as Needs you afterwards', (await names()).startsWith('Release,Support Desk,Harbor,'), await names())
     }
   }
   if (part('lost')) {
@@ -866,15 +879,15 @@ try {
     // Someone is typing when the message arrives.
     await show(400, 'dark', null)
     await click(`${ONE} [data-f="other0"]`)
-    await cdp('Input.insertText', { text: '明天再說' })
+    await cdp('Input.insertText', { text: TYPED })
     await mouse('mouseMoved', { x: 60, y: 20 })
     const needs = await count('needs-you')
     await js(`window.messages={10:'replying'}`)
     await wait(3500)
-    check('no question folds under someone who types', (await js('document.activeElement.value')) === '明天再說' && (await js(`!document.querySelector('${FOLD(7)}')`)) && (await count('needs-you')) === needs)
+    check('no question folds under someone who types', (await js('document.activeElement.value')) === TYPED && (await js(`!document.querySelector('${FOLD(7)}')`)) && (await count('needs-you')) === needs)
     await js('document.activeElement.blur()')
     await wait(3500)
-    check('nor while the words are there', (await js(`document.querySelector('${ONE} textarea')?.value`)) === '明天再說')
+    check('nor while the words are there', (await js(`document.querySelector('${ONE} textarea')?.value`)) === TYPED)
     await js(`document.querySelector('${ONE} textarea').focus()`)
     await key('Escape', 'Escape')
     await js('document.activeElement.blur()')
@@ -899,36 +912,36 @@ try {
     check('every worker card and chat line has a closed arrow', await js(`document.querySelectorAll('.talk-arrow[aria-expanded=false]').length===document.querySelectorAll('.worker').length+document.querySelectorAll('.chat-line').length`))
     await wait(3500)
     check('closed cards read nothing', (await js('window.reads.length')) === 0)
-    await js(`arrow('逐一').focus()`)
+    await js(`arrow('Check the rounding').focus()`)
     await key('Enter', 'Enter')
     await settled()
-    check('Enter opens the messages and keeps the focus', await js(`!!box()&&document.activeElement===arrow('逐一')&&arrow('逐一').getAttribute('aria-expanded')==='true'`))
+    check('Enter opens the messages and keeps the focus', await js(`!!box()&&document.activeElement===arrow('Check the rounding')&&arrow('Check the rounding').getAttribute('aria-expanded')==='true'`))
     check('only that card is read, once', (await js('window.reads.length')) === 1, await js('window.reads'))
     check('it opens at the newest message, in a box of its own', await js(`box().offsetHeight<=260&&box().scrollHeight>box().clientHeight&&box().scrollTop+box().clientHeight>=box().scrollHeight-1`))
     check('tool calls fold', await js(`[...box().querySelectorAll('.talk-tools')].map(e=>e.textContent).join('|')`) === 'Grep · Read ×2|Edit · Bash ×3|Bash …', await js(`[...box().querySelectorAll('.talk-tools')].map(e=>e.textContent)`))
-    check('markup is shown as text', await js(`box().textContent.includes('<b>不要</b>')&&!box().querySelector('b,a,img')`))
+    check('markup is shown as text', await js(`box().textContent.includes('<b>not</b>')&&!box().querySelector('b,a,img')`))
     await shoot('messages-380-dark.png', '.worker .talk')
     await cdp('Emulation.setDeviceMetricsOverride', { width: 380, height: 900, deviceScaleFactor: 2, mobile: false })
     await js('window.more=2')
     await wait(7500)
-    check('new messages are followed', await js(`box().textContent.includes('新增的訊息 2')&&box().scrollTop+box().clientHeight>=box().scrollHeight-1`))
+    check('new messages are followed', await js(`box().textContent.includes('New message 2')&&box().scrollTop+box().clientHeight>=box().scrollHeight-1`))
     // Scrolled up, with text selected, through new messages and a redraw of the whole list.
     await js(`box().scrollTop=40;window.was=box();window.r=[...box().querySelectorAll('.talk-text span')][1].firstChild;getSelection().setBaseAndExtent(r,1,r,6);window.chosen=String(getSelection());window.more=3;window.shift=1`)
     await wait(7500)
     check('a refresh keeps the box, its place and the selection', await js(`document.querySelectorAll('.card').length===6&&box()===was&&box().scrollTop===40&&String(getSelection())===chosen&&chosen.length===5`), await js(`[document.querySelectorAll('.card').length,box()===was,box().scrollTop,String(getSelection()),chosen]`))
     await js(`getSelection().removeAllRanges()`)
     await wait(300)
-    check('and shows what came meanwhile, without moving', await js(`box().textContent.includes('新增的訊息 3')&&box().scrollTop===40`))
+    check('and shows what came meanwhile, without moving', await js(`box().textContent.includes('New message 3')&&box().scrollTop===40`))
   }
 
   if (part('messages2')) {
     await showArrows()
-    await js(`arrow('逐一').click()`)
+    await js(`arrow('Check the rounding').click()`)
     await settled()
     await js('window.failRead=true')
     await wait(7500)
-    check('a failed read says so and keeps the arrow', await js(`box().textContent.includes('could not be read')&&!!arrow('逐一')`))
-    await js(`window.failRead=false;arrow('逐一').click();window.reads=[]`)
+    check('a failed read says so and keeps the arrow', await js(`box().textContent.includes('could not be read')&&!!arrow('Check the rounding')`))
+    await js(`window.failRead=false;arrow('Check the rounding').click();window.reads=[]`)
     await wait(4500)
     check('closing stops the reading', (await js('window.reads.length')) === 0 && !(await js('!!box()')))
     await js(`arrow('Old branches').click()`)

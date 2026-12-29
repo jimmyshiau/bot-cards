@@ -321,10 +321,11 @@ test('Other: typed words are the answer; Esc drops them; a slash command is refu
   await wait()
   assert.deepEqual([at.phase, o.sends.length], ['open', 0])
   assert.ok(at.note.includes('Nothing was sent'))
-  reply.type(0, '明天再說\n第二行 "引號" & %PATH%')
+  // An answer typed in Chinese, on two lines, with quotes and signs a shell would read.
+  reply.type(0, '\u660e\u5929\u518d\u8aaa\n\u7b2c\u4e8c\u884c "\u5f15\u865f" & %PATH%')
   reply.submit()
   await wait()
-  assert.ok(textOf(o.sends[0]).startsWith('明天再說\n第二行 "引號" & %PATH%\n(Answer'))
+  assert.ok(textOf(o.sends[0]).startsWith('\u660e\u5929\u518d\u8aaa\n\u7b2c\u4e8c\u884c "\u5f15\u865f" & %PATH%\n(Answer'))
 })
 
 test('a question that changed before sending is shown, and nothing is sent', async () => {

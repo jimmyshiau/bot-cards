@@ -83,7 +83,8 @@ test('a reply on one line loses its marks, also when it is cut off, and keeps ev
   for (const [from, to] of [
     ['**Done.** The `**x**` stays, 2 * 3 too', 'Done. The **x** stays, 2 * 3 too'],
     ['1. **`npm test`** passes\n2) next\n* [x](http://a/b)', 'npm test passes next x'],
-    ['Ready ## Next - **看這裡**：好', 'Ready Next - 看這裡：好'],
+    // Bold Chinese words right before a full-width colon.
+    ['Ready ## Next - **\u770b\u9019\u88e1**\uff1a\u597d', 'Ready Next - \u770b\u9019\u88e1\uff1a\u597d'],
     ['```sh npm test ``` works', 'npm test works'],
     ['See **the last', 'See the last'],
     ['See `src/a', 'See src/a'],

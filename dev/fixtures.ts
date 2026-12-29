@@ -60,20 +60,20 @@ function makers(now: number) {
 
 function sampleInputs(now: number): BoardInputs {
   const { chat, pane, agent, item, link, live, ended } = makers(now)
-  const quiet = ['Backup keeper', 'Calendar', 'Changelog', 'Design review', 'Inbox', 'Invoices', 'Library', 'Metrics', 'Newsletter', 'Research', 'Translations', '會議記錄']
+  const quiet = ['Backup keeper', 'Calendar', 'Changelog', 'Design review', 'Inbox', 'Invoices', 'Library', 'Metrics', 'Newsletter', 'Research', 'Translations', 'Meeting notes']
 
   return {
     now,
-    bots: ['Harbor', '客服小幫手', 'Release', 'Tidy', ...quiet].map((name) => ({ id: name, name, paused: name === 'Invoices' })),
+    bots: ['Harbor', 'Support Desk', 'Release', 'Tidy', ...quiet].map((name) => ({ id: name, name, paused: name === 'Invoices' })),
     chatsByBot: {
       Harbor: [
         chat(1, 'Home', 0.2, '**I split the cart work in two.** The rounding fix is with a worker now, and the checkout page follows once it passes.', { home: true }),
         chat(2, 'Photo upload is slow on older phones', 48, 'The upload now shrinks pictures first. Both workers are finished.'),
         chat(3, 'Rename the export button', 190, 'Renamed and merged.')
       ],
-      客服小幫手: [
-        chat(10, 'Home', 6, '新的首頁已經可以在預覽連結看到，舊的首頁會再保留一個星期。', { home: true }),
-        chat(11, '客戶反映在手機上結帳時金額四捨五入不一致，需要確認所有幣別的顯示方式', 12, '我已經整理出三種幣別的差異，正在請工作者逐一檢查並補上測試，完成後會附上前後對照的截圖。')
+      'Support Desk': [
+        chat(10, 'Home', 6, 'The new home page is on the preview link now, and the old one stays for another week.', { home: true }),
+        chat(11, 'Customers see totals rounded in different ways when they pay on a phone; check how every currency is shown', 12, 'I have listed the differences for three currencies. Two workers check them one by one and add tests; pictures from before and after follow.')
       ],
       Release: [chat(20, 'Home', 14, 'Version 2.4 is out. The notes are on the release page.', { home: true }), chat(21, 'Nightly build', 25, 'The nightly build stopped at the signing step.')],
       Tidy: [chat(30, 'Home', 300, 'Nothing to clean up today.', { home: true }), chat(31, 'Old branches', 9, 'Checking which branches are merged.', { closed: true })],
@@ -86,12 +86,12 @@ function sampleInputs(now: number): BoardInputs {
         item(42, 1, 'waiting', 'New checkout page', 35, { waitFor: 'Sam tries it on a phone; next look at 10:00' }),
         item(43, 1, 'planned', 'Remove the old cart code', 120)
       ],
-      客服小幫手: [
-        item(7, 10, 'needs_you', '首頁改版上線：新版橫幅、常見問題與聯絡表單的整合，以及舊網址的轉址設定與搜尋引擎收錄確認', 6, {
-          question: '新版首頁要今天直接上線，還是等下週的產品照片到齊之後再一起更新？',
+      'Support Desk': [
+        item(7, 10, 'needs_you', 'New home page: banner, common questions and contact form in one place, with redirects from the old addresses', 6, {
+          question: 'Should the new home page go online today, or wait until all product photos are here next week?',
           questionEvent: 'e7'
         }),
-        item(8, 11, 'in_progress', '修正手機結帳頁面在日圓、台幣與美元之間切換時金額顯示不一致的問題', 2, { links: link('w5', 'w6') })
+        item(8, 11, 'in_progress', 'Amounts on the phone checkout differ after switching between yen, euros and US dollars', 2, { links: link('w5', 'w6') })
       ],
       Release: [
         item(12, 20, 'needs_you', 'Release notes for 2.5', 14, { question: 'Who gets the notes? (+2 more)', questionEvent: 'e12', links: link('w9') })
@@ -99,12 +99,12 @@ function sampleInputs(now: number): BoardInputs {
     },
     agents: [
       pane(1, 'Harbor', 'working', 0.2), pane(2, 'Harbor', 'done', 48), pane(3, 'Harbor', 'done', 190),
-      pane(10, '客服小幫手', 'done', 6), pane(11, '客服小幫手', 'done', 40), pane(20, 'Release', 'done', 14), pane(21, 'Release', 'done', 25), pane(30, 'Tidy', 'done', 300),
+      pane(10, 'Support Desk', 'done', 6), pane(11, 'Support Desk', 'done', 40), pane(20, 'Release', 'done', 14), pane(21, 'Release', 'done', 25), pane(30, 'Tidy', 'done', 300),
       ...quiet.slice(0, 11).map((name, i) => pane(100 + i, name, 'done', 400 + i * 700)),
-      agent(50, 'cart-rounding', 'working', 0.5), agent(51, '結帳金額修正與多幣別測試', 'working', 1), agent(52, 'checkout-e2e', 'blocked', 2)
+      agent(50, 'cart-rounding', 'working', 0.5), agent(51, 'multi-currency-tests', 'working', 1), agent(52, 'checkout-e2e', 'blocked', 2)
     ],
     workspaces: [
-      ...['cart-rounding', '結帳金額修正與多幣別測試', 'checkout-e2e', 'cart-review', 'photo-shrink', 'signing', 'branches', 'release-notes'].map((name) => ({ id: name, kind: 'worktree', name, project: 'web-shop', path: `/w/${name}` }))
+      ...['cart-rounding', 'multi-currency-tests', 'checkout-e2e', 'cart-review', 'photo-shrink', 'signing', 'branches', 'release-notes'].map((name) => ({ id: name, kind: 'worktree', name, project: 'web-shop', path: `/w/${name}` }))
     ],
     workers: [
       { ...live('w1', 1, 50, 'cart-rounding', 'Fix the rounding and add a test per currency', 9), followUpOf: 'w0' },
@@ -112,8 +112,8 @@ function sampleInputs(now: number): BoardInputs {
       ended('w2', 1, 'cart-review', 'Review the rounding change', 12),
       ended('w3', 2, 'photo-shrink', 'Shrink pictures before upload', 70),
       ended('w4', 2, 'photo-shrink', 'Measure upload time on a slow phone', 65),
-      live('w5', 11, 51, '結帳金額修正與多幣別測試', '逐一檢查日圓、台幣、美元與歐元的四捨五入規則，並為每一種幣別補上自動化測試', 20),
-      live('w6', 11, 52, 'checkout-e2e', '在實體手機上跑一次完整的結帳流程並附上截圖', 16),
+      live('w5', 11, 51, 'multi-currency-tests', 'Check the rounding of yen, Swiss francs, US dollars and euros, and add a test for each currency', 20),
+      live('w6', 11, 52, 'checkout-e2e', 'Go through the whole checkout on a real phone and attach pictures', 16),
       ended('w7', 21, 'signing', 'Find out why signing stops', 21, 'failed'),
       ended('w9', 20, 'release-notes', 'Write the release notes', 95),
       live('w8', 31, null, 'branches', 'List merged branches', 8)
@@ -131,7 +131,7 @@ export function sampleUsage(now: number): Usage {
     worktrees: [
       { worktreeId: 'folder:Harbor', chats: [chat(1, 21, 236), chat(2, 0, 164)], sessions: [{ sessionId: 'pty-1', cpu: 1, memory: 38 * 1024 * 1024 }] },
       { worktreeId: 'r::/w/cart-rounding', chats: [chat(50, 96, 1130)], sessions: [] },
-      { worktreeId: 'folder:客服小幫手', chats: [chat(10, 1, 171), chat(11, 2, 182)], sessions: [] },
+      { worktreeId: 'folder:Support Desk', chats: [chat(10, 1, 171), chat(11, 2, 182)], sessions: [] },
       { worktreeId: 'r::/w/checkout', chats: [chat(51, 74, 402), chat(52, 4, 219)], sessions: [] },
       { worktreeId: 'folder:Release', chats: [chat(20, 0.4, 158)], sessions: [] }
     ]
@@ -164,14 +164,14 @@ export const sampleAsks: Record<string, AskView> = {
     ...open,
     ask: {
       event: 'e7',
-      context: '新版首頁已經放在預覽連結上，橫幅、常見問題與聯絡表單都已整合完成，舊網址也會自動轉址。\n目前只差三張產品照片，攝影師預計下週三交件；在那之前會先使用去年的照片。\n舊的首頁會再保留一個星期，需要時可以隨時換回來。',
+      context: 'The new home page is on the preview link. The banner, the common questions and the contact form are in place, and the old addresses lead to the new ones.\nOnly three product photos are missing. The photographer sends them next Wednesday; until then the page shows the ones from last year.\nThe old home page stays for another week, so we can switch back at any time.',
       questions: [
         {
-          prompt: '新版首頁要今天直接上線，還是等下週的產品照片到齊之後再一起更新？',
+          prompt: 'Should the new home page go online today, or wait until all product photos are here next week?',
           options: [
-            { label: '今天直接上線，照片到齊之後再替換', detail: '訪客今天就能使用新的聯絡表單，照片會在下週三晚上更新' },
-            { label: '等下週照片到齊再一起上線', detail: '' },
-            { label: '先只開放給內部同事與長期合作的客戶試用三天，沒有問題再正式對外上線', detail: '需要另外準備一個試用連結' }
+            { label: 'Go online today and replace the photos later', detail: 'Visitors get the new contact form today; the photos change on Wednesday evening' },
+            { label: 'Wait for the photos next week', detail: '' },
+            { label: 'Show it only to the team and a few regular customers for three days, then open it to everyone', detail: 'Needs a separate link for them' }
           ],
           recommended: 0,
           multi: false
@@ -203,14 +203,14 @@ export function sampleTalk(session: string, extra = 0): unknown {
   return {
     limited: true,
     entries: [
-      said('user', `──── From: 客服小幫手 (${FROM}) (dispatch) ────\nSubject: 幣別測試\n請逐一檢查日圓、台幣、美元與歐元。\n\n${'─'.repeat(60)}`),
-      said('assistant', '我先找出所有計算金額的地方。'),
+      said('user', `──── From: Support Desk (${FROM}) (dispatch) ────\nSubject: Currency tests\nPlease check yen, Swiss francs, US dollars and euros one by one.\n\n${'─'.repeat(60)}`),
+      said('assistant', 'First I look for every place that calculates an amount.'),
       tool('Grep'), tool('Read'), tool('Read'),
-      said('assistant', '找到兩個地方各自做了四捨五入：購物車小計與結帳總額。\n\n- **日圓**沒有小數，卻被當成兩位小數處理\n- **台幣**在小計時就先進位，總額因此多出一元\n- **美元與歐元**只有在使用折扣碼時才會差一分'),
-      said('user', '折扣碼也要一起測，<b>不要</b>改動現有的價格。'),
+      said('assistant', 'Two places round on their own: the cart subtotal and the checkout total.\n\n- **Yen** have no decimals, but are treated as if they had two\n- **Swiss francs** are rounded up in the subtotal already, so the total is 0.05 too high\n- **US dollars and euros** are one cent off only with a discount code'),
+      said('user', 'Test discount codes too, and do <b>not</b> change the current prices.'),
       tool('Edit'), tool('Bash'), tool('Bash'), tool('Bash'),
-      said('assistant', '現在只在最後一步做一次四捨五入，小數位數由幣別決定，折扣碼的計算順序維持不變，所以現有的價格都不會改動。我用上個月的三百筆訂單重新計算過，結果全部一致：\n\n```ts\nconst digits = currency === \'JPY\' ? 0 : 2\nreturn Number(total.toFixed(digits)) // one place, one rounding step for all\n```\n\n接著補上 `rounding.test.ts` 的歐元測試。'),
-      ...Array.from({ length: extra }, (_, i) => said('assistant', `新增的訊息 ${i + 1}`)),
+      said('assistant', 'Now only the last step rounds, and the currency decides the number of decimals. Discount codes are applied in the same order as before, so no current price changes. I calculated 300 sample orders again, and all totals match:\n\n```ts\nconst digits = currency === \'JPY\' ? 0 : 2\nreturn Number(total.toFixed(digits)) // one place, one rounding step for all\n```\n\nNext I add the euro tests to `rounding.test.ts`.'),
+      ...Array.from({ length: extra }, (_, i) => said('assistant', `New message ${i + 1}`)),
       tool('Bash', 'running')
     ]
   }

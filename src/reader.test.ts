@@ -219,7 +219,8 @@ test('only the listed commands may run, word for word', () => {
   const uid = id(1)
   const send = ['agent', 'send', '--id', `orca_session_id:${uid}`]
   for (const args of [
-    ['bot', 'item', 'list', '--bot', '客服 1', '--limit', '100'],
+    // A Chinese bot name with a space.
+    ['bot', 'item', 'list', '--bot', '\u5ba2\u670d 1', '--limit', '100'],
     ['bot', 'item', 'show', uid],
     ['bot', 'item', 'show', uid, '--after', 'e41'],
     [...send, '--text=Yes & "no" %PATH%\n(Answer)'],
